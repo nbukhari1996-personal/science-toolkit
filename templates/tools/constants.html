@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% load static %}
+{% block head %}<script defer src="{% static 'js/constants.js' %}"></script>{% endblock %}
+{% block title %}Physical constants · Science Toolkit{% endblock %}
+{% block content %}
+<h1 class="h3">Physical constants</h1>
+<p class="text-secondary">CODATA 2022 recommended values. Digits in brackets are the uncertainty in the last digits.</p>
+
+<nav class="constants-nav" aria-label="Sections">
+  <div class="constants-jump">
+    {% for section in sections %}<a href="#{{ section.id }}">{{ section.title }}</a>{% endfor %}
+  </div>
+  <input type="search" class="form-control form-control-sm constants-filter" placeholder="Filter…"
+         aria-label="Filter constants by name, symbol or section" value="{{ filter }}" data-constants-filter>
+</nav>
+
+<p class="constants-empty text-secondary" hidden>No constants match the filter.</p>
+
+{% for section in sections %}
+  <section class="constants-section" id="{{ section.id }}" aria-labelledby="{{ section.id }}-title">
+    <h2 class="h5 mt-4 mb-2" id="{{ section.id }}-title">{{ section.title }}</h2>
+    <div class="card">
+      <table class="table constants-table mb-0">
+        <thead>
+          <tr>
+            <th scope="col">Symbol</th><th scope="col">Name</th><th scope="col">Value</th>
+            <th scope="col">Unit</th><th scope="col"><span class="visually-hidden">Exact or measured</span></th>
+            <th scope="col"><span class="visually-hidden">Copy</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in section.rows %}
+            <tr id="{{ row.entry.slug }}" class="constant-row{% if row.entry.slug == target %} is-target{% endif %}"
+                data-search="{{ row.search }}">
+              <td class="c-symbol"><a href="{% url 'constant_detail' row.entry.slug %}" title="Link to this constant">\({{ row.entry.symbol }}\)</a></td>
+              <td class="c-name">{{ row.entry.name }}</td>
+              <td class="c-value">\({{ row.value }}\)</td>
+              <td class="c-unit">{% if row.unit %}\({{ row.unit }}\){% else %}<span class="text-secondary">—</span>{% endif %}</td>
+              <td class="c-badge"><span class="badge text-bg-light border text-secondary">{% if row.exact %}Exact{% else %}Measured{% endif %}</span></td>
+              <td class="c-copy">
+                <button type="button" class="btn btn-sm btn-light border" data-copy="{{ row.copy }}"
+                        aria-label="Copy the value of {{ row.entry.name }}">
+                  <i class="bi bi-clipboard" aria-hidden="true"></i><span class="copy-label">Copy</span>
+                </button>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endfor %}
+
+<div class="small text-secondary mt-4">
+  <p class="mb-1">Copy gives the plain value, e.g. 6.62607015e-34.</p>
+  {% for note in tool.assumptions %}<p class="mb-1">{{ note }}</p>{% endfor %}
+  <p class="mb-0">Exact values are fixed by the definition of the SI units (2019); measured values carry a standard uncertainty.</p>
+</div>
+<span class="visually-hidden" aria-live="polite" data-copy-status></span>
+{% endblock %}

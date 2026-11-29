@@ -39,7 +39,7 @@
             {% if item.tools %}
               <div class="list-group{% if item.resources %} mb-3{% endif %}">
                 {% for tool in item.tools %}
-                  <a class="list-group-item list-group-item-action" href="{% url 'tool_detail' tool.slug %}">
+                  <a class="list-group-item list-group-item-action" href="{{ tool.url }}">
                     <div class="fw-semibold">{{ tool.name }}</div>
                     <div class="small text-secondary">{{ tool.summary }}</div>
                   </a>

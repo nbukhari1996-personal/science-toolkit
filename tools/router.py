@@ -21,6 +21,7 @@ class Route:
     tool: str  # registry slug of the tool that answers
     values: dict  # keyword arguments for that tool's compute()
     description: str  # what the query was read as, shown above the answer
+    redirect: str | None = None  # a page that shows the answer better; opened instead
 
 
 @dataclass(order=True)

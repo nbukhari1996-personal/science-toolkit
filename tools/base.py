@@ -101,6 +101,12 @@ class Tool:
     def preview(self, **values) -> Preview | None:
         raise NotImplementedError
 
+    def url(self):
+        """Where the tool's page is (a tool may provide its own page instead of the form)."""
+        from django.urls import reverse  # tools also run outside Django (worker, benchmark)
+
+        return reverse("tool_detail", args=[self.slug])
+
     def compute(self, **values) -> Result:
         raise NotImplementedError
 

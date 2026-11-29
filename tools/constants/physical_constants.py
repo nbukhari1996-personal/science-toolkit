@@ -2,15 +2,17 @@
 
 import difflib
 import re
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from scipy.constants import physical_constants
 
 from tools import router
+from tools.constants import catalogue
 from tools.base import Input, Result, Tool, ToolInputError, ureg
 from tools.registry import register
 
 SOURCE = "CODATA 2022 recommended value, from scipy.constants"
+EXACT_DIGITS = 10  # exact values with more digits (derived ones, like hbar) end in "..."
 
 # Everyday names -> scipy.constants keys (the keys themselves also match)
 ALIASES = {
@@ -86,6 +88,9 @@ def value_latex(value, uncertainty):
         digits = f"({round(u.scaleb(-last))})"
     else:
         v = v.normalize()
+        if len(v.as_tuple().digits) > EXACT_DIGITS:  # truncated like CODATA, not rounded
+            v = v.quantize(Decimal(1).scaleb(v.adjusted() - EXACT_DIGITS + 1), rounding=ROUND_DOWN)
+            digits = r"\ldots"
     exponent = v.adjusted()
     if -3 <= exponent <= 9:
         return f"{v:f}{digits}"
@@ -123,6 +128,11 @@ class PhysicalConstants(Tool):
         "6.67430(15) means 6.67430 ± 0.00015.",
     )
 
+    def url(self):
+        from django.urls import reverse
+
+        return reverse("constants")
+
     def compute(self, name):
         key = find_constant(name)
         if key is None:
@@ -154,6 +164,13 @@ class PhysicalConstants(Tool):
 
 @router.detector("constants", priority=20, examples=("speed of light", "Planck constant"))
 def detect_constant(query, mode):
-    if re.search(r"[\d=^+*/]", query) or find_constant(query) is None:
+    if re.search(r"[\d=^+*/]", query) or (key := find_constant(query)) is None:
         return None
-    return router.Route("physical-constants", {"name": query}, "Physical constant")
+    entry = catalogue.by_key(key)  # constants in the reference table open at their row there
+    if entry:
+        from django.urls import reverse
+
+        redirect = reverse("constant_detail", args=[entry.slug])
+    else:
+        redirect = None
+    return router.Route("physical-constants", {"name": query}, "Physical constant", redirect)

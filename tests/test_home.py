@@ -28,8 +28,8 @@ def test_home_has_query_box_examples_and_all_categories(client):
 
 def test_built_tools_show_as_tiles_and_empty_categories_say_coming_soon(client):
     html = home(client)
-    for slug in ("math-engine", "unit-converter", "physical-constants"):
-        assert f'href="/tools/{slug}/"' in html
+    for url in ("/tools/math-engine/", "/tools/unit-converter/", "/constants/"):
+        assert f'href="{url}"' in html
     assert html.count("Tools coming soon.") == 4  # physics, chemistry, CS, biology
 
 
@@ -73,9 +73,9 @@ def test_unit_conversion_answer(client):
     assert "Open in Unit converter" in html
 
 
-def test_constant_answer(client):
-    html = ask(client, "speed of light")
-    assert "Physical constant" in html and "299792458" in html
+def test_constant_opens_its_row_in_the_table(client):
+    response = client.get("/ask/", {"q": "speed of light", "mode": "text"}, headers=HTMX)
+    assert response["HX-Redirect"] == "/constants/speed-of-light/"
 
 
 def test_maths_answer(client):

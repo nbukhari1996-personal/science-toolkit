@@ -60,6 +60,11 @@ def test_measured_constant_shows_uncertainty():
         (6.6743e-11, 1.5e-15, r"6.67430(15) \times 10^{-11}"),
         (9.1093837139e-31, 2.8e-40, r"9.1093837139(28) \times 10^{-31}"),
         (1.00782503223, 9.2e-11, "1.007825032230(92)"),  # no exponent needed
+        # exact but derived (e.g. hbar = h / 2pi): CODATA truncates with "...", and digits past
+        # ~15 in a float are binary noise (96485.33212331001)
+        (1.0545718176461565e-34, 0.0, r"1.054571817\ldots \times 10^{-34}"),
+        (96485.33212331001, 0.0, r"96485.33212\ldots"),
+        (0.0028977719551851727, 0.0, r"0.002897771955\ldots"),
     ],
 )
 def test_value_latex(value, uncertainty, latex):
