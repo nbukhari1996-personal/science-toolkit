@@ -55,15 +55,23 @@ def test_category_select_triggers_htmx_refresh():
 math_engine = registry.get("math-engine")
 
 
-def test_fields_shown_only_for_their_operation():
-    assert set(build_form(math_engine).fields) == {"expression", "operation", "variable"}
-    integrate = build_form(math_engine, initial={"operation": "integrate"})
-    assert {"lower", "upper"} <= set(integrate.fields) and "point" not in integrate.fields
-    limit = build_form(math_engine, initial={"operation": "limit"})
-    assert "point" in limit.fields and "lower" not in limit.fields
+def test_math_engine_form_is_a_math_field_and_operation_buttons():
+    form = build_form(math_engine)
+    assert list(form.fields) == ["expression", "operation"]
+    assert form.fields["expression"].kind == "math"
+    assert "data-math-input" in form.fields["expression"].widget.attrs
+    assert form.fields["operation"].as_buttons
+    assert form.has_math and form.has_buttons
+    operations = [value for value, _label in form.fields["operation"].choices]
+    assert operations[0] == "evaluate" and "limit" not in operations  # limits use the template
 
 
-def test_optional_bounds_may_be_blank():
-    data = {"expression": "x", "operation": "integrate", "variable": "x", "lower": "", "upper": ""}
-    form = build_form(math_engine, data)
+def test_math_engine_form_accepts_latex():
+    form = build_form(math_engine, {"expression": r"\frac{1}{2}", "operation": "evaluate"})
     assert form.is_valid(), form.errors
+    assert form.cleaned_data["expression"] == r"\frac{1}{2}"
+
+
+def test_ordinary_forms_have_no_math_or_buttons():
+    form = build_form(converter)
+    assert not form.has_math and not form.has_buttons

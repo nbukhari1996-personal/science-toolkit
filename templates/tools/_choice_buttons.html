@@ -1,0 +1,18 @@
+{# Each option submits the form, so one click runs it. #}
+<div class="choice-buttons" role="group" aria-label="{{ field.label }}">
+  {% for value, label in field.field.choices %}
+    <button type="submit" name="{{ field.html_name }}" value="{{ value }}"
+            class="btn btn-outline-primary" data-choice="{{ value }}">{{ label }}</button>
+  {% endfor %}
+</div>
+{% if tool.examples %}
+  <div class="examples">
+    <span class="text-secondary small">Try</span>
+    {% for label, choice, example in tool.examples %}
+      <button type="submit" name="{{ field.html_name }}" value="{{ choice }}" data-example="{{ example }}"
+              class="btn btn-sm btn-light border" title="{{ label }}">
+        <span class="text-secondary">{{ label }}</span> \({{ example }}\)
+      </button>
+    {% endfor %}
+  </div>
+{% endif %}

@@ -1,6 +1,7 @@
 {% if errors %}
   <div class="alert alert-danger" role="alert">
     {% for e in errors %}<div>{{ e }}</div>{% endfor %}
+    {% if error_highlight %}<div class="mt-2 text-body">\[{{ error_highlight }}\]</div>{% endif %}
   </div>
 {% elif result %}
   <div class="card">
@@ -32,8 +33,10 @@
           (() => {
             // Plotly is large, so it's loaded only once a result has a plot.
             const figure = JSON.parse(document.getElementById("plot-data").textContent);
-            const draw = () => Plotly.newPlot("plot", figure.data, figure.layout,
-                                              {responsive: true, displaylogo: false});
+            const target = document.getElementById("plot");
+            // Plotly may finish loading after a newer result has replaced this one.
+            const draw = () => target.isConnected && Plotly.newPlot(target, figure.data, figure.layout,
+                                                                     {responsive: true, displaylogo: false});
             if (window.Plotly) return draw();
             const script = document.createElement("script");
             script.src = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js";

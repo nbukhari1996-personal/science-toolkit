@@ -1,0 +1,14 @@
+{% if errors %}
+  <div data-suggested="">
+    <div class="text-danger small">{{ errors.0 }}</div>
+    {% if error_highlight %}<div>\({{ error_highlight }}\)</div>{% endif %}
+  </div>
+{% elif preview %}
+  <div data-suggested="{{ preview.suggested|default:'' }}">
+    <span class="text-secondary small me-1">Interpreted as</span>
+    \(\displaystyle {{ preview.latex }}\)
+    {% if preview.note %}<span class="text-secondary small ms-1">· {{ preview.note }}</span>{% endif %}
+  </div>
+{% else %}
+  <div data-suggested=""></div>
+{% endif %}

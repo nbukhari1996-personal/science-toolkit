@@ -1,0 +1,21 @@
+{# A text box that static/js/math-input.js upgrades to a math editor with this toolbar. #}
+<div class="math-input">
+  <label class="visually-hidden" for="{{ field.id_for_label }}">{{ field.label }}</label>
+  <div class="math-toolbar" role="toolbar" aria-label="Insert" hidden>
+    <button type="button" class="btn btn-light border" data-insert="\frac{#@}{#?}" title="Fraction">\(\frac{a}{b}\)</button>
+    <button type="button" class="btn btn-light border" data-insert="#@^{#?}" title="Power">\(x^{n}\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\sqrt{#0}" title="Square root">\(\sqrt{x}\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\left(#0\right)" title="Brackets">\((\,)\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\int_{#?}^{#?}#0\,\mathrm{d}x" title="Definite integral">\(\int_a^b\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\lim_{x\to#?}#0" title="Limit">\(\lim\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\sum_{n=#?}^{#?}#0" title="Sum">\(\Sigma\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\pi" title="Pi">\(\pi\)</button>
+    <button type="button" class="btn btn-light border" data-insert="\exponentialE" title="Euler's number e">\(e\)</button>
+  </div>
+  {{ field }}
+  {% if tool.has_preview %}
+    <div id="preview" class="math-preview" aria-live="polite"
+         hx-get="{% url 'tool_detail' tool.slug %}" hx-vals='{"preview": "1"}' hx-target="this"
+         hx-trigger="math-change from:body delay:300ms" hx-include="closest form"></div>
+  {% endif %}
+</div>

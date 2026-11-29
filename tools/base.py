@@ -17,14 +17,20 @@ DISPLAY_SIG_FIGS = 6
 
 
 class ToolInputError(ValueError):
-    """Raised by compute() to reject invalid input; the message is shown to the user."""
+    """Raised by compute() to reject invalid input; the message is shown to the user.
+
+    `highlight` is optional LaTeX of the input with the problem marked, shown under it."""
+
+    def __init__(self, message, highlight=None):
+        super().__init__(message)
+        self.highlight = highlight
 
 
 @dataclass(frozen=True)
 class Input:
     name: str
     label: str
-    kind: str  # "number" (parsed to Decimal), "text", or "choice"
+    kind: str  # "number" (parsed to Decimal), "text", "choice", or "math" (a math editor; LaTeX)
     # A value, or a function of the earlier inputs' values (e.g. a unit for the chosen category).
     default: str | Callable[[dict[str, str]], str] = ""
     help: str = ""
@@ -37,6 +43,17 @@ class Input:
     # Show this input only when the function of the current values returns True.
     shown_if: Callable[[dict[str, str]], bool] | None = None
     wide: bool = False  # give the input a full-width row
+    placeholder: str = ""
+    as_buttons: bool = False  # "choice" only: one submit button per option instead of a select
+
+
+@dataclass
+class Preview:
+    """How a tool reads the current input, shown live while typing."""
+
+    latex: str
+    note: str = ""  # e.g. "variable: x"
+    suggested: str | None = None  # the option an as_buttons input should highlight
 
 
 @dataclass
@@ -64,6 +81,11 @@ class Tool:
     summary: str
     inputs: tuple[Input, ...] = ()
     assumptions: tuple[str, ...] = ()
+    examples: tuple[tuple[str, str, str], ...] = ()  # (label, option of the buttons input, input)
+    has_preview = False  # True if preview() is implemented
+
+    def preview(self, **values) -> Preview | None:
+        raise NotImplementedError
 
     def compute(self, **values) -> Result:
         raise NotImplementedError

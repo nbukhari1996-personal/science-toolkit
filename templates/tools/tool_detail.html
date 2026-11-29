@@ -1,4 +1,11 @@
 {% extends "base.html" %}
+{% load static %}
+{% block head %}
+  {% if form.has_math %}
+    <script defer src="https://cdn.jsdelivr.net/npm/mathlive@0.111.4/mathlive.min.js"></script>
+    <script defer src="{% static 'js/math-input.js' %}"></script>
+  {% endif %}
+{% endblock %}
 {% block title %}{{ tool.name }} · Science Toolkit{% endblock %}
 {% block content %}
 <h1 class="h3">{{ tool.name }}</h1>
@@ -9,7 +16,9 @@
     <form method="post" hx-post="{% url 'tool_detail' tool.slug %}" hx-target="#result">
       {% csrf_token %}
       {% include "tools/_fields.html" %}
-      <button class="btn btn-primary mt-3" type="submit">Compute</button>
+      {% if not form.has_buttons %}
+        <button class="btn btn-primary mt-3" type="submit">Compute</button>
+      {% endif %}
     </form>
   </div>
 </div>

@@ -1,9 +1,15 @@
 <div id="tool-fields" class="row g-3">
   {% for field in form %}
-    <div class="{% if field.field.wide %}col-12{% else %}col-md{% endif %}">
-      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-      {{ field }}
-      {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
-    </div>
+    {% if field.field.kind == "math" %}
+      <div class="col-12">{% include "tools/_math_input.html" %}</div>
+    {% elif field.field.as_buttons %}
+      <div class="col-12">{% include "tools/_choice_buttons.html" %}</div>
+    {% else %}
+      <div class="{% if field.field.wide %}col-12{% else %}col-md{% endif %}">
+        <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+      </div>
+    {% endif %}
   {% endfor %}
 </div>

@@ -18,20 +18,20 @@ _context = multiprocessing.get_context("forkserver")
 _preloaded = False
 
 
-def _preload(tool):
+def _preload(module):
     """Import every tool's module in the forkserver once, before it starts."""
     global _preloaded
     if not _preloaded:
         modules = {type(t).__module__ for group in registry.all_by_domain().values() for t in group}
-        _context.set_forkserver_preload(sorted(modules | {type(tool).__module__}))
+        _context.set_forkserver_preload(sorted(modules | {module}))
         _preloaded = True
 
 
-def _run(tool, values, connection):
+def _run(function, values, connection):
     try:
-        outcome = ("ok", tool.compute(**values))
+        outcome = ("ok", function(**values))
     except ToolInputError as e:
-        outcome = ("input_error", str(e))
+        outcome = ("input_error", (str(e), e.highlight))
     except Exception:
         outcome = ("error", traceback.format_exc())
     connection.send(outcome)
@@ -40,9 +40,15 @@ def _run(tool, values, connection):
 
 def compute(tool, values, timeout=TIMEOUT_SECONDS):
     """tool.compute(**values) in a child process; ToolInputError if it takes too long."""
-    _preload(tool)
+    return call(tool.compute, values, timeout)
+
+
+def call(method, values, timeout=TIMEOUT_SECONDS):
+    """method(**values) in a child process; `method` is a tool's bound method."""
+    tool = method.__self__
+    _preload(type(tool).__module__)
     receive, send = _context.Pipe(duplex=False)
-    process = _context.Process(target=_run, args=(tool, values, send), daemon=True)
+    process = _context.Process(target=_run, args=(method, values, send), daemon=True)
     process.start()
     send.close()
     try:
@@ -62,7 +68,7 @@ def compute(tool, values, timeout=TIMEOUT_SECONDS):
         receive.close()
 
     if status == "input_error":
-        raise ToolInputError(payload)
+        raise ToolInputError(*payload)
     if status == "error":
         raise RuntimeError(f"{tool.name} failed in the worker process:\n{payload}")
     return payload

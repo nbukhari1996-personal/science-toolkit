@@ -105,18 +105,56 @@ def test_index_lists_math_engine(client):
     assert b"Math engine" in client.get("/").content
 
 
-def test_operation_change_shows_bounds(client):
-    html = client.get(MATH_URL, {"operation": "integrate"}, headers=HTMX).content.decode()
-    assert 'name="lower"' in html and 'name="upper"' in html
+def test_math_page_has_editor_buttons_and_examples(client):
+    html = client.get(MATH_URL).content.decode()
+    assert 'data-math-input' in html and "mathlive@0.111.4/mathlive.min.js" in html
+    assert 'name="operation" value="solve"' in html and 'data-choice="solve"' in html
+    assert "data-example=" in html and r"\sum_{n=1}^{\infty}" in html
+    assert ">Compute</button>" not in html  # the operation buttons submit
+
+
+def test_pages_without_math_skip_mathlive(client):
+    html = client.get(URL).content.decode()
+    assert "mathlive" not in html and ">Compute</button>" in html
+
+
+def test_preview_shows_interpretation_and_suggestion(client):
+    html = client.get(MATH_URL, {"preview": "1", "expression": r"x^{2}-4=0"}, headers=HTMX)
+    html = html.content.decode()
+    assert "Interpreted as" in html and r"x^{2} - 4 = 0" in html
+    assert 'data-suggested="solve"' in html
+
+
+def test_preview_error_points_to_the_problem(client):
+    html = client.get(MATH_URL, {"preview": "1", "expression": "x++1"}, headers=HTMX).content.decode()
+    assert "Two operators in a row" in html and r"\boxed{+}" in html
+    assert 'data-suggested=""' in html
+
+
+def test_preview_targets_itself_not_the_result(client):
+    # the form's hx-target="#result" is inherited; the preview must override it
+    html = client.get(MATH_URL).content.decode()
+    preview = html[html.index('id="preview"'):]
+    assert 'hx-target="this"' in preview[:preview.index(">")]
+
+
+def test_empty_preview(client):
+    html = client.get(MATH_URL, {"preview": "1", "expression": ""}, headers=HTMX).content.decode()
+    assert "Interpreted" not in html and 'data-suggested=""' in html
 
 
 def test_math_result_renders_latex_approximation_and_plot(client):
-    data = {"expression": "e^(-x^2)", "operation": "integrate", "variable": "x",
-            "lower": "-oo", "upper": "oo"}
+    data = {"expression": r"\int_{-\infty}^{\infty}e^{-x^{2}}\,\mathrm{d}x", "operation": "evaluate"}
     html = client.post(MATH_URL, data, headers=HTMX).content.decode()
     assert r"\(\displaystyle \sqrt{\pi}\)" in html
     assert "≈ 1.77245" in html
     assert 'id="plot-data"' in html and "plotly" in html
+
+
+def test_math_error_shows_highlighted_input(client):
+    data = {"expression": r"\frac{1}{\placeholder{}}", "operation": "evaluate"}
+    html = client.post(MATH_URL, data, headers=HTMX).content.decode()
+    assert "Fill in the empty box" in html and r"\boxed{\;?\;}" in html
 
 
 def test_no_plot_markup_without_plot(client):
@@ -126,7 +164,7 @@ def test_no_plot_markup_without_plot(client):
 
 
 def test_math_input_error_is_shown(client):
-    data = {"expression": "x^2 + 1 = 0", "operation": "solve", "variable": "x"}
+    data = {"expression": "x^2 + 1 = 0", "operation": "solve"}
     html = client.post(MATH_URL, data, headers=HTMX).content.decode()
     assert "alert-danger" in html and "No real solutions" in html
 
@@ -138,6 +176,6 @@ def test_views_compute_in_the_worker(client, monkeypatch):
         raise ToolInputError("This took longer than 5 s and was stopped.")
 
     monkeypatch.setattr(worker, "compute", too_slow)
-    data = {"expression": "x", "operation": "simplify", "variable": "x"}
+    data = {"expression": "x", "operation": "simplify"}
     html = client.post(MATH_URL, data, headers=HTMX).content.decode()
     assert "alert-danger" in html and "longer than 5 s" in html

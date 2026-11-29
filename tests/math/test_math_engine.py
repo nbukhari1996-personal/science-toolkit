@@ -55,7 +55,7 @@ def test_parse(text, expected):
         ("sinn(x)", "Unknown name 'sinn'"),
         ("xy", "Unknown name 'xy'"),
         ("9^9^9", "too large"),
-        ("x" * 301, "too long"),
+        ("x" * 1001, "too long"),
     ],
 )
 def test_parse_rejects(text, message):

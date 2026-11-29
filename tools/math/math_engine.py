@@ -17,10 +17,12 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
-from tools.base import Input, Result, Tool, ToolInputError
+from tools.base import Input, Preview, Result, Tool, ToolInputError
+from tools.math.latex import GREEK_NAMES, displayable, interpret
 from tools.registry import register
 
-MAX_LENGTH = 300
+MAX_LENGTH = 1_000
+MAX_DIGITS = 10_000  # digits of an exact number built from powers, e.g. (10^1000)^1000
 # Limits from benchmarks/bench_math_engine.py: beyond these, answers take seconds to minutes
 # and are too large to read or render anyway.
 MAX_EXPONENT = 1_000  # larger exact powers (e.g. 9^9^9) would take forever to compute
@@ -48,13 +50,15 @@ _GLOBALS = {
                                      sp.Add, sp.Mul, sp.Pow)},
     **FUNCTIONS,
 }
-_LOCALS = {**{c: sp.Symbol(c) for c in string.ascii_letters}, **CONSTANTS}
+_LOCALS = {**{c: sp.Symbol(c) for c in string.ascii_letters},
+           **{name: sp.Symbol(name) for name in GREEK_NAMES}, **CONSTANTS}
 _TRANSFORMS = standard_transformations + (
     implicit_multiplication, implicit_application, convert_xor,
 )
 _TOKEN = re.compile(r"\s+|\d+\.?\d*|\.\d+|[A-Za-z]+|[-+*/^(),=]")
 
 OPERATIONS = {
+    "evaluate": "Evaluate",
     "solve": "Solve",
     "simplify": "Simplify",
     "expand": "Expand",
@@ -78,7 +82,7 @@ def _check_tokens(text):
                 f"Not allowed: {text[pos]!r}. Use numbers, letters, + - * / ^ ( ) and =."
             )
         token = match.group()
-        if token.isalpha() and len(token) > 1 and token not in FUNCTIONS | CONSTANTS:
+        if token.isalpha() and len(token) > 1 and token not in FUNCTIONS.keys() | CONSTANTS.keys() | GREEK_NAMES:
             raise ToolInputError(
                 f"Unknown name {token!r}. Known functions: {', '.join(sorted(FUNCTIONS))}. "
                 "Variables are single letters; write products as x*y or x y."
@@ -88,12 +92,22 @@ def _check_tokens(text):
 
 def _check_exponents(expr):
     for node in sp.preorder_traversal(expr):
-        if node.is_Pow and node.exp.is_number and abs(sp.N(node.exp)) > MAX_EXPONENT:
-            raise ToolInputError(f"Exponent is too large (limit {MAX_EXPONENT}).")
+        if not (node.is_Pow and node.exp.is_number):
+            continue
+        exponent = abs(sp.N(node.exp))
+        if exponent > MAX_EXPONENT:
+            raise ToolInputError(f"Exponent is too large in {plain(node)} (limit {MAX_EXPONENT}).")
+        if node.base.is_number:
+            base = abs(sp.N(node.base))
+            if base > 1 and exponent * sp.log(base, 10) > MAX_DIGITS:
+                digits = int(exponent * sp.log(base, 10)) + 1
+                raise ToolInputError(f"Number is too large: {plain(node)} has about {digits:,} "
+                                     f"digits (limit {MAX_DIGITS:,}).")
 
 
-def parse(text):
-    """Parse an expression (no '='): ^ means power, 2x means 2*x, e is Euler's number."""
+def parse(text, evaluate=True):
+    """Parse an expression (no '='): ^ means power, 2x means 2*x, e is Euler's number.
+    evaluate=False keeps the structure as typed (for showing how the input was read)."""
     text = text.strip()
     if not text:
         raise ToolInputError("Enter an expression.")
@@ -104,7 +118,7 @@ def parse(text):
         options = {"local_dict": dict(_LOCALS), "global_dict": dict(_GLOBALS),
                    "transformations": _TRANSFORMS}
         _check_exponents(parse_expr(text, evaluate=False, **options))
-        expr = parse_expr(text, **options)
+        expr = parse_expr(text, evaluate=evaluate, **options)
     except ToolInputError:
         raise
     except Exception:  # SyntaxError, TokenError, TypeError, ... from malformed input
@@ -118,9 +132,18 @@ def parse_variable(text):
     text = text.strip()
     if text in ("e", "E"):
         raise ToolInputError("e is Euler's number; choose another letter for the variable.")
-    if not re.fullmatch(r"[A-Za-z]", text):
-        raise ToolInputError("The variable must be a single letter, e.g. x or t.")
+    if not (re.fullmatch(r"[A-Za-z]", text) or text in GREEK_NAMES):
+        raise ToolInputError("The variable must be a single letter, e.g. x or t, or a Greek letter.")
     return sp.Symbol(text)
+
+
+def infer_variable(*exprs):
+    """x if used, else t, y or z, else the first symbol used (alphabetically); x if none."""
+    names = sorted({str(s) for e in exprs for s in e.free_symbols})
+    for preferred in ("x", "t", "y", "z"):
+        if preferred in names:
+            return sp.Symbol(preferred)
+    return sp.Symbol(names[0]) if names else sp.Symbol("x")
 
 
 def parse_number(text, name):
@@ -420,60 +443,156 @@ def numeric_real_roots(f, var, x_range=NUMERIC_RANGE, points=4001):
 
 # --- operations ---
 
-def _is_integrate(values):
-    return values.get("operation") == "integrate"
-
-
-def _is_limit(values):
-    return values.get("operation") == "limit"
-
-
 @register
 class MathEngine(Tool):
     slug = "math-engine"
     name = "Math engine"
     domain = "math"
-    summary = "Solve, simplify, expand, factor, differentiate, integrate and take limits exactly."
+    summary = "Solve, simplify, differentiate, integrate, take limits and add up series, exactly."
     inputs = (
-        Input("expression", "Expression or equation", "text", default="sin(x)*x^2", wide=True,
-              help="Use ^ for powers; 2x means 2*x. Functions: sin, cos, tan, exp, ln, sqrt, "
-                   "abs, ... Constants: pi, e."),
-        Input("operation", "Operation", "choice", default="differentiate",
-              options=lambda values: list(OPERATIONS.items()), updates_form=True),
-        Input("variable", "Variable", "text", default="x"),
-        Input("lower", "Lower bound", "text", required=False, shown_if=_is_integrate,
-              help="Leave both bounds empty for an indefinite integral. oo means ∞."),
-        Input("upper", "Upper bound", "text", required=False, shown_if=_is_integrate),
-        Input("point", "Approaches", "text", default="0", shown_if=_is_limit,
-              help="e.g. 0, pi/2, oo (∞) or -oo"),
+        Input("expression", "Expression or equation", "math", wide=True,
+              placeholder=r"\text{Type maths}"),
+        Input("operation", "Operation", "choice", as_buttons=True,
+              options=lambda values: [(k, v) for k, v in OPERATIONS.items() if k != "limit"]),
     )
+    examples = (
+        ("Solve", "solve", r"x^{2}-5x+6=0"),
+        ("Differentiate", "differentiate", r"x^{2}\sin x"),
+        ("Evaluate", "evaluate", r"\int_{0}^{\pi}\sin x\,\mathrm{d}x"),
+        ("Evaluate", "evaluate", r"\lim_{x\to0}\frac{\sin x}{x}"),
+        ("Evaluate", "evaluate", r"\sum_{n=1}^{\infty}\frac{1}{n^{2}}"),
+        ("Factor", "factor", r"x^{4}-1"),
+    )
+    has_preview = True
     assumptions = (
         "Results are exact (SymPy); decimals are shown to 6 significant figures.",
         "Equations are solved over the real numbers.",
         "log and ln are the natural logarithm. Antiderivatives are valid where defined: "
         "e.g. ∫1/x dx is given as ln(x), which over all non-zero reals means ln|x|.",
         "Two-sided limits require the left- and right-hand limits to agree.",
+        "The variable is x if the input uses x; otherwise t, y or z; otherwise its only letter.",
     )
 
-    def compute(self, expression, operation, variable, lower="", upper="", point=""):
+    def compute(self, expression, operation, variable="", lower="", upper="", point=""):
+        """expression: the editor's LaTeX, or plain text. lower/upper/point are for the
+        integrate and limit operations when the input is a plain expression."""
         if operation not in OPERATIONS:
             raise ToolInputError(f"Unsupported operation: {operation!r}.")
-        var = parse_variable(variable)
-        if expression.count("=") > 1:
+        read = interpret(expression)
+        if read.kind != "expression":
+            return self._evaluate_construct(read, operation)
+
+        if read.body.count("=") > 1:
             raise ToolInputError("Use at most one '=' in an equation.")
-        if "=" in expression:
+        if "=" in read.body:
             if operation != "solve":
                 raise ToolInputError("'=' is only allowed when solving an equation.")
-            left, right = (parse(side) for side in expression.split("="))
+            left, right = (parse(side) for side in read.body.split("="))
+            var = parse_variable(variable) if variable.strip() else infer_variable(left, right)
             return self.solve(left - right, var, sp.Eq(left, right, evaluate=False))
-        f = parse(expression)
+        f = parse(read.body)
+        var = parse_variable(variable) if variable.strip() else infer_variable(f)
         if operation == "solve":
             return self.solve(f, var, sp.Eq(f, 0, evaluate=False))
+        if operation == "evaluate":
+            return self.evaluate(f)
         if operation == "integrate":
             return self.integrate(f, var, lower, upper)
         if operation == "limit":
             return self.limit(f, var, point)
         return getattr(self, operation)(f, var)
+
+    def _evaluate_construct(self, read, operation):
+        """An integral, limit or sum typed as the whole expression."""
+        matching = {"integral": "integrate", "limit": "limit", "sum": None}[read.kind]
+        if operation not in ("evaluate", matching):
+            raise ToolInputError(f"This is {'an' if read.kind == 'integral' else 'a'} "
+                                 f"{read.kind}: press Evaluate to compute it.")
+        if "=" in read.body:
+            raise ToolInputError("'=' is only allowed when solving an equation.")
+        f, var = parse(read.body), parse_variable(read.var)
+        if read.kind == "integral":
+            return self.integrate(f, var, read.lower, read.upper)
+        if read.kind == "limit":
+            return self.limit(f, var, read.point)
+        return self.sum(f, var, read.lower, read.upper)
+
+    def preview(self, expression="", **_):
+        """How the input is read: unevaluated, with the variable and a suggested operation."""
+        if not expression.strip():
+            return None
+        if r"\placeholder" in expression:  # a template still being filled in
+            return Preview(latex=displayable(expression), note="fill in the empty boxes")
+        read = interpret(expression)
+        if read.kind == "expression":
+            sides = [parse(side, evaluate=False) for side in read.body.split("=")]
+            if len(sides) > 2:
+                raise ToolInputError("Use at most one '=' in an equation.")
+            shown = sp.Eq(*sides, evaluate=False) if len(sides) == 2 else sides[0]
+            symbols = set().union(*(side.free_symbols for side in sides))
+            note = rf"variable \({L(infer_variable(*sides))}\)" if symbols else ""
+            suggested = "solve" if len(sides) == 2 else "simplify" if symbols else "evaluate"
+            return Preview(latex=L(shown), note=note, suggested=suggested)
+        f, var = parse(read.body, evaluate=False), parse_variable(read.var)
+        if read.kind == "integral" and read.lower:
+            shown = sp.Integral(f, (var, parse(read.lower, False), parse(read.upper, False)))
+        elif read.kind == "integral":
+            shown = sp.Integral(f, var)
+        elif read.kind == "limit":
+            shown = sp.Limit(f, var, parse(read.point, False), dir="+-")
+        else:
+            shown = sp.Sum(f, (var, parse(read.lower, False), parse(read.upper, False)))
+        return Preview(latex=L(shown), suggested="evaluate")
+
+    def evaluate(self, f):
+        if f.free_symbols:
+            names = ", ".join(sorted(str(s) for s in f.free_symbols))
+            raise ToolInputError(f"Evaluate works on numbers, integrals, limits and sums, but this "
+                                 f"contains {names}. Choose another operation, such as Simplify.")
+        value = sp.simplify(f)
+        steps = [rf"Evaluate \({L(f)}\) exactly.", rf"Exact value: \({L(value)}\)"]
+        approximation = approximate(value)
+        if approximation:
+            steps.append(f"Decimal value: ≈ {approximation}")
+        return Result(
+            answer=value,
+            answer_latex=L(value),
+            approximation=approximation,
+            formula=rf"{L(f)} = {L(value)}",
+            variables=[],
+            steps=steps,
+            explanation="The exact value keeps roots, π and fractions as they are; the decimal "
+                        "is rounded to 6 significant figures.",
+        )
+
+    def sum(self, f, var, lower, upper):
+        v = L(var)
+        a, b = parse(lower), parse(upper)
+        for bound, name in ((a, "start"), (b, "end")):
+            if bound.is_number and not (bound.is_integer or bound.is_infinite):
+                raise ToolInputError(f"The {name} of a sum must be a whole number (or ∞).")
+        value = sp.summation(f, (var, a, b))
+        if value.has(sp.nan, sp.zoo):
+            raise ToolInputError("The sum is undefined.")
+        steps = [rf"Add \({L(f)}\) for \({v} = {L(a)}, {L(a + 1)}, \ldots, {L(b)}\)."]
+        if isinstance(value, sp.Sum):
+            steps.append("SymPy found no closed form, so the value is computed numerically.")
+        elif value.is_infinite:
+            steps.append("The sum diverges: the partial sums grow without bound.")
+        elif b.is_infinite:
+            steps.append("The partial sums approach this value, so the infinite sum converges.")
+        steps.append(rf"Result: \({L(value)}\)")
+        return Result(
+            answer=value,
+            answer_latex=L(value),
+            approximation=approximate(value),
+            formula=rf"\sum_{{{v}={L(a)}}}^{{{L(b)}}} {L(f)}",
+            variables=[(v, "the index, counting up by 1")],
+            steps=steps,
+            explanation="A sum adds up the expression for each whole-number value of the index "
+                        "from the start to the end. An infinite sum has a value only if the "
+                        "partial sums settle down (converge).",
+        )
 
     # --- solve ---
 

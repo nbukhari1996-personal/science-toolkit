@@ -58,10 +58,12 @@ def test_swapped_converter_result_renders_math(live_server, page):
 
 def test_every_later_swap_renders_math(live_server, page):
     page.goto(f"{live_server.url}/tools/math-engine/")
-    for expression in ("x^3", "sin(x)*x^2"):
-        page.fill("#id_expression", expression)
-        compute(page)
+    page.wait_for_selector("math-field")
+    for example in range(3):  # each example fills the editor and runs its operation
+        page.locator("[data-example]").nth(example).click()
+        page.wait_for_selector("#result .answer, #result .alert-danger")
         assert_math_rendered(page, "#result")
+        page.evaluate("document.querySelector('#result').innerHTML = ''")
     assert page.errors == []
 
 
@@ -73,3 +75,13 @@ def test_full_page_result_without_htmx_renders_math(live_server, page):
     page.click("button[type=submit]")
     page.wait_for_load_state()
     assert_math_rendered(page, "#result")
+
+
+def test_phone_width_has_no_sideways_scroll(live_server, browser):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    page = context.new_page()
+    for path in ("/tools/math-engine/", "/tools/unit-converter/", "/"):
+        page.goto(f"{live_server.url}{path}")
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390, path
+    context.close()

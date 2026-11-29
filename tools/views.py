@@ -18,6 +18,12 @@ def tool_detail(request, slug):
 
     context = {"tool": tool}
     if request.method != "POST":
+        if request.headers.get("HX-Request") and "preview" in request.GET and tool.has_preview:
+            try:
+                context["preview"] = worker.call(tool.preview, request.GET.dict())
+            except ToolInputError as e:
+                context["errors"], context["error_highlight"] = [str(e)], e.highlight
+            return render(request, "tools/_preview.html", context)
         if request.headers.get("HX-Request"):
             # An input with updates_form changed: re-render the fields from current values.
             context["form"] = build_form(tool, initial=request.GET.dict())
@@ -31,7 +37,7 @@ def tool_detail(request, slug):
         try:
             context["result"] = worker.compute(tool, form.cleaned_data)
         except ToolInputError as e:
-            context["errors"] = [str(e)]
+            context["errors"], context["error_highlight"] = [str(e)], e.highlight
     else:
         context["errors"] = [
             f"{form.fields[name].label}: {msg}" for name, msgs in form.errors.items() for msg in msgs

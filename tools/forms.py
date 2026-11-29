@@ -14,9 +14,13 @@ def build_form(tool, data=None, initial=None):
     fields = {}
     for spec in tool.inputs:
         if spec.shown_if is None or spec.shown_if(values):
-            fields[spec.name] = _field(tool, spec, values)
-            fields[spec.name].wide = spec.wide  # read by the template for layout
-    return type("ToolForm", (forms.Form,), fields)(data)
+            field = fields[spec.name] = _field(tool, spec, values)
+            # read by the templates for layout
+            field.wide, field.kind, field.as_buttons = spec.wide, spec.kind, spec.as_buttons
+    form = type("ToolForm", (forms.Form,), fields)(data)
+    form.has_math = any(spec.kind == "math" for spec in tool.inputs)
+    form.has_buttons = any(spec.as_buttons for spec in tool.inputs)
+    return form
 
 
 def _default(spec, values):
@@ -40,6 +44,12 @@ def _field(tool, spec, values):
     if spec.kind == "number":
         # Decimal keeps the digits exactly as typed.
         return forms.DecimalField(initial=initial, widget=forms.NumberInput(attrs), **common)
+    if spec.kind == "math":
+        # A text box that static/js/math-input.js turns into a math editor; it posts LaTeX.
+        attrs.update({"class": "form-control form-control-lg text-center", "autocomplete": "off",
+                      "data-math-input": "", "data-placeholder": spec.placeholder,
+                      "placeholder": "e.g. x^2 - 5x + 6 = 0"})
+        return forms.CharField(initial=initial, widget=forms.TextInput(attrs), strip=False, **common)
 
     options = spec.options(values) if spec.kind == "choice" else None
     if options is None:
