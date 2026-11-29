@@ -1,0 +1,5 @@
+/* Shared styles only. Never add per-tool CSS. */
+.answer {
+  font-size: 1.75rem;
+  font-weight: 600;
+}

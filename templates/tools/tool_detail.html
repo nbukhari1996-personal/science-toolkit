@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ tool.name }} · Science Toolkit{% endblock %}
+{% block content %}
+<h1 class="h3">{{ tool.name }}</h1>
+<p class="text-secondary">{{ tool.summary }}</p>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <form method="post" hx-post="{% url 'tool_detail' tool.slug %}" hx-target="#result">
+      {% csrf_token %}
+      <div class="row g-3">
+        {% for field in form %}
+          <div class="col-md">
+            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <button class="btn btn-primary mt-3" type="submit">Compute</button>
+    </form>
+  </div>
+</div>
+
+<div id="result">{% if result or errors %}{% include "tools/_result.html" %}{% endif %}</div>
+
+{% if tool.assumptions %}
+  <h2 class="h6 text-secondary mt-4">Assumptions</h2>
+  <ul class="small text-secondary">
+    {% for a in tool.assumptions %}<li>{{ a }}</li>{% endfor %}
+  </ul>
+{% endif %}
+{% endblock %}

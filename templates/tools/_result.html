@@ -1,0 +1,25 @@
+{% if errors %}
+  <div class="alert alert-danger" role="alert">
+    {% for e in errors %}<div>{{ e }}</div>{% endfor %}
+  </div>
+{% elif result %}
+  <div class="card">
+    <div class="card-body">
+      <div class="answer mb-3">{{ result.answer_display }}</div>
+
+      <h2 class="h6 text-secondary">Formula</h2>
+      <div class="mb-2">\[{{ result.formula }}\]</div>
+      <ul class="small">
+        {% for symbol, meaning in result.variables %}<li>\({{ symbol }}\): {{ meaning }}</li>{% endfor %}
+      </ul>
+
+      <h2 class="h6 text-secondary">Steps</h2>
+      <ol class="small">
+        {% for step in result.steps %}<li>{{ step }}</li>{% endfor %}
+      </ol>
+
+      <h2 class="h6 text-secondary">Explanation</h2>
+      <p class="small mb-0">{{ result.explanation }}</p>
+    </div>
+  </div>
+{% endif %}

@@ -1,0 +1,38 @@
+from django.http import Http404
+from django.shortcuts import render
+
+from tools import registry
+from tools.base import ToolInputError
+from tools.forms import build_form
+
+
+def index(request):
+    return render(request, "tools/index.html", {"domains": registry.all_by_domain()})
+
+
+def tool_detail(request, slug):
+    try:
+        tool = registry.get(slug)
+    except KeyError:
+        raise Http404(f"No tool named {slug!r}")
+
+    context = {"tool": tool}
+    if request.method != "POST":
+        context["form"] = build_form(tool)
+        return render(request, "tools/tool_detail.html", context)
+
+    form = build_form(tool, request.POST)
+    context["form"] = form
+    if form.is_valid():
+        try:
+            context["result"] = tool.compute(**form.cleaned_data)
+        except ToolInputError as e:
+            context["errors"] = [str(e)]
+    else:
+        context["errors"] = [
+            f"{form.fields[name].label}: {msg}" for name, msgs in form.errors.items() for msg in msgs
+        ]
+
+    # HTMX swaps in just the result; without JS, re-render the whole page.
+    template = "tools/_result.html" if request.headers.get("HX-Request") else "tools/tool_detail.html"
+    return render(request, template, context)
