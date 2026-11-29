@@ -2,6 +2,9 @@
 {% load static %}
 {% block head %}
   {% if form.has_math %}
+    {# MathLive is pinned to an exact version. static/js/math-input.js and app.css restyle it
+       through undocumented details (the ▢ box character, --highlight-text, ML__selected);
+       after upgrading, check the boxes, selection and prompt visually. #}
     <script defer src="https://cdn.jsdelivr.net/npm/mathlive@0.111.4/mathlive.min.js"></script>
     <script defer src="{% static 'js/math-input.js' %}"></script>
   {% endif %}

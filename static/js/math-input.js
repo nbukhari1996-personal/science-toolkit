@@ -47,6 +47,43 @@
     },
   ];
 
+  // Upgrade risk: this relies on MathLive 0.111.4 internals that aren't documented API —
+  // the "▢" box character and the ML__selected class here, and --highlight-text in app.css.
+  // If a new version changes them, the styling quietly falls back to MathLive's defaults
+  // (black selected boxes, grey prompt highlight); nothing breaks, so check visually.
+  // MathLive draws each empty box of a template as a "▢" character with no class of its own.
+  // Tag those characters after every render so the editor's stylesheet can draw them as
+  // light grey dashed outlines (and blue when selected) instead of a black glyph.
+  const PLACEHOLDER = "\u25A2";
+  const placeholderStyle = `
+    .placeholder-box {
+      /* keep the glyph's size, hide the glyph; !important because MathLive's own rules
+         (adopted stylesheets, which win ties) colour selected text */
+      color: transparent !important;
+      outline: 1.5px dashed #adb5bd;     /* Bootstrap gray-500 */
+      outline-offset: -0.18em;
+      border-radius: 3px;
+    }
+    .ML__selected.placeholder-box,
+    .ML__selected .placeholder-box {
+      outline-color: rgba(13, 110, 253, 0.75);
+    }`;
+
+  function styleBoxes(field) {
+    const root = field.shadowRoot;
+    if (!root || root.querySelector("style[data-placeholder-boxes]")) return;
+    const style = document.createElement("style");
+    style.dataset.placeholderBoxes = "";
+    style.textContent = placeholderStyle;
+    root.appendChild(style);
+    const tag = () => root.querySelectorAll("span").forEach((span) => {
+      const box = !span.children.length && span.textContent === PLACEHOLDER;
+      span.classList.toggle("placeholder-box", box);
+    });
+    new MutationObserver(tag).observe(root, { childList: true, subtree: true, characterData: true });
+    tag();
+  }
+
   let keyboardReady = false;
   function setUpKeyboard() {
     if (keyboardReady || !window.mathVirtualKeyboard) return;
@@ -75,6 +112,7 @@
     field.value = input.value;
     input.type = "hidden";
     input.after(field);
+    styleBoxes(field);
 
     const changed = () => {
       input.value = field.value;

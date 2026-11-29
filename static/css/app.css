@@ -11,6 +11,16 @@
   margin: 0 auto;
 }
 .math-input math-field {
+  /* MathLive's own colours, matched to the page: a light blue tint for selections and
+     the structure around the caret, and the normal text colour (MathLive's default is
+     black text on the selection, which made selected boxes look black). */
+  --selection-background-color: rgba(13, 110, 253, 0.16);
+  --selection-color: var(--bs-body-color);
+  --contains-highlight-background-color: rgba(13, 110, 253, 0.05);
+  --highlight-text: rgba(13, 110, 253, 0.08); /* behind text such as "Type maths" */
+  --caret-color: #0d6efd;
+  --placeholder-color: var(--bs-secondary-color);
+  --placeholder-opacity: 1;
   display: block;
   width: 100%;
   min-height: 4rem;

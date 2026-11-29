@@ -92,3 +92,4 @@ Stack: Python, Django + HTMX, SymPy, NumPy/SciPy, Pint, Plotly.
 ## UI
 - Clean and minimal: Bootstrap, blue/grey/white/black; red/green only for meaning (errors, success).
 - Every result shows: answer with units, formula used, steps, and optional plot.
+- MathLive styling relies on ▢, --highlight-text and ML__selected; check visually after upgrading.
