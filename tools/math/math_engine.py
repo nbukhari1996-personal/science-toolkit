@@ -1,10 +1,13 @@
 """Math engine: solve, simplify, expand, factor, differentiate, integrate and take limits."""
 
+import functools
+import math
 import re
 import string
 
 import numpy as np
 import sympy as sp
+from mpmath.libmp.libhyper import NoConvergence
 from sympy.integrals.risch import NonElementaryIntegral
 from sympy.parsing.sympy_parser import (
     convert_xor,
@@ -18,7 +21,14 @@ from tools.base import Input, Result, Tool, ToolInputError
 from tools.registry import register
 
 MAX_LENGTH = 300
-MAX_EXPONENT = 10_000  # larger exact powers (e.g. 9^9^9) would take forever to compute
+# Limits from benchmarks/bench_math_engine.py: beyond these, answers take seconds to minutes
+# and are too large to read or render anyway.
+MAX_EXPONENT = 1_000  # larger exact powers (e.g. 9^9^9) would take forever to compute
+MAX_TERMS = 2_000  # terms an expansion may produce (checked before expanding)
+MAX_LATEX = 20_000  # characters of LaTeX per displayed result; longer results are shortened
+MAX_EXACT_DEGREE = 20  # polynomials of higher degree are solved numerically (nroots)
+MAX_FACTOR_DIGITS = 20  # larger integers can take far too long to factor
+NUMERIC_RANGE = (-10, 10)  # where the numeric fallback looks for roots
 
 FUNCTIONS = {
     "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "cot": sp.cot, "sec": sp.sec, "csc": sp.csc,
@@ -122,7 +132,80 @@ def parse_number(text, name):
 
 # --- formatting ---
 
-L = sp.latex
+@functools.lru_cache(maxsize=64)
+def _latex(expr):
+    """sp.latex, cached: a large result is shown in several places (answer, steps, formula)."""
+    return sp.latex(expr)
+
+
+def display(expr, limit=MAX_LATEX):
+    """LaTeX for expr, shortened past `limit` characters: a long sum shows its first terms
+    and its last one; anything else becomes a note."""
+    text = _latex(expr)
+    if len(text) <= limit:
+        return text
+    if isinstance(expr, sp.Add):
+        terms = expr.as_ordered_terms()
+        last = sp.latex(terms[-1])
+        last = f" - {last[1:]}" if last.startswith("-") else f" + {last}"
+        for count in (4, 3, 2, 1):
+            short = sp.latex(sp.Add(*terms[:count], evaluate=False)) + r" + \cdots" + last
+            if len(short) <= limit:
+                return short
+    return rf"\text{{(too long to display: {len(text):,} characters)}}"
+
+
+L = display  # every result shown on the page goes through the size cap
+
+
+def size_note(expr):
+    """A step explaining a shortened result, or None."""
+    if len(_latex(expr)) <= MAX_LATEX:
+        return None
+    if isinstance(expr, sp.Add):
+        return (f"The exact result has {len(expr.args):,} terms; only the first few and the "
+                "last are shown.")
+    return "The exact result is too long to show in full."
+
+
+def expanded_terms(expr):
+    """Upper bound on the number of terms expand(expr) produces, found without expanding."""
+    bound = _term_bound(expr)
+    symbols = expr.free_symbols
+    if symbols and expr.is_polynomial(*symbols):
+        # a polynomial of total degree d in v variables has at most C(d + v, v) terms
+        bound = min(bound, math.comb(_degree(expr) + len(symbols), len(symbols)))
+    return bound
+
+
+def _term_bound(e):
+    if e.is_Add:
+        return sum(_term_bound(a) for a in e.args)
+    if e.is_Mul:
+        return math.prod(_term_bound(a) for a in e.args)
+    if e.is_Pow and e.exp.is_Integer and e.exp > 0:
+        k, n = _term_bound(e.base), int(e.exp)
+        return math.comb(n + k - 1, k - 1)  # multinomial: monomials of degree n in k terms
+    return 1
+
+
+def _degree(e):
+    """Total degree of a polynomial expression, without expanding it."""
+    if e.is_Symbol:
+        return 1
+    if e.is_Add:
+        return max(_degree(a) for a in e.args)
+    if e.is_Mul:
+        return sum(_degree(a) for a in e.args)
+    if e.is_Pow:
+        return _degree(e.base) * int(e.exp)
+    return 0
+
+
+def _check_terms(expr):
+    terms = expanded_terms(expr)
+    if terms > MAX_TERMS:
+        raise ToolInputError(f"Expanding this would give about {terms} terms (limit {MAX_TERMS}).")
 
 
 def plain(value):
@@ -263,6 +346,78 @@ def _range_around(points, pad=3.0):
     return lo - pad, hi + pad
 
 
+# --- solving helpers ---
+
+def _numeric_poly(f, var):
+    """f as a Poly in var if it's a polynomial with numeric coefficients, else None."""
+    if not f.is_polynomial(var):
+        return None
+    _check_terms(f)
+    poly = sp.Poly(f, var)
+    return poly if all(c.is_number for c in poly.all_coeffs()) else None
+
+
+def _is_real(value):
+    """Whether a number is real; decided numerically (50 digits) when SymPy can't tell."""
+    if value.is_real is not None:
+        return bool(value.is_real)
+    re_part, im_part = sp.N(value, 50).as_real_imag()
+    return abs(im_part) <= sp.Float("1e-40", 50) * max(1, abs(re_part))
+
+
+def _real_candidates(solutions):
+    """For Reals ∩ {a, b, ...} (SymPy couldn't decide which are real), the set {a, b, ...}."""
+    if isinstance(solutions, sp.Intersection) and sp.S.Reals in solutions.args:
+        finite = [a for a in solutions.args if isinstance(a, sp.FiniteSet)]
+        if len(finite) == 1 and len(solutions.args) == 2 and all(c.is_number for c in finite[0]):
+            return finite[0]
+    return None
+
+
+def complex_list(values):
+    """Exact if short, e.g. "i, -i"; otherwise numeric, e.g. "≈ 0.727 + 0.934i"."""
+    if all(len(plain(v)) <= 30 for v in values):
+        return ", ".join(plain(v) for v in values)
+    parts = []
+    for value in values:
+        re_part, im_part = (float(p) for p in sp.N(value, 15).as_real_imag())
+        parts.append(f"≈ {re_part:.6g} {'-' if im_part < 0 else '+'} {abs(im_part):.6g}i")
+    return ", ".join(parts)
+
+
+def numeric_real_roots(f, var, x_range=NUMERIC_RANGE, points=4001):
+    """Real roots of f in x_range: sign changes on a grid, refined by bisection. Misses roots
+    where f touches zero without crossing it; rejects sign changes across poles."""
+    xs = np.linspace(*x_range, points)
+    try:
+        with np.errstate(all="ignore"):
+            ys = np.broadcast_to(np.asarray(sp.lambdify(var, f, "numpy")(xs)), xs.shape)
+            if np.iscomplexobj(ys):
+                ys = np.where(np.abs(ys.imag) < 1e-12, ys.real, np.nan)
+            ys = ys.astype(float)
+    except (TypeError, ValueError, NameError, ZeroDivisionError, AttributeError):
+        return []
+    roots = []
+    for i in range(points - 1):
+        a, b = ys[i], ys[i + 1]
+        if not (np.isfinite(a) and np.isfinite(b)):
+            continue
+        if a == 0:
+            roots.append(float(xs[i]))
+        elif a * b < 0:
+            try:
+                root = sp.nsolve(f, var, (xs[i], xs[i + 1]), solver="bisect", verify=False)
+            except (ValueError, ZeroDivisionError, NoConvergence):
+                continue
+            if abs(complex(f.subs(var, root).evalf())) < 1e-8:  # a root, not a pole
+                roots.append(float(root))
+    unique = []
+    for root in sorted(roots):
+        if not unique or abs(root - unique[-1]) > 1e-9:
+            unique.append(root)
+    return unique
+
+
 # --- operations ---
 
 def _is_integrate(values):
@@ -324,52 +479,61 @@ class MathEngine(Tool):
 
     def solve(self, f, var, equation):
         v = L(var)
-        solutions = sp.solveset(f, var, sp.S.Reals)
-        if solutions is sp.S.EmptySet:
-            complex_solutions = sp.solveset(f, var, sp.S.Complexes)
-            message = "No real solutions."
-            if isinstance(complex_solutions, sp.FiniteSet) and complex_solutions:
-                roots = ", ".join(plain(s) for s in complex_solutions)
-                message += f" Complex solutions: {roots}."
-            raise ToolInputError(message)
-        if isinstance(solutions, sp.ConditionSet):
-            raise ToolInputError("SymPy couldn't solve this equation exactly.")
-
         steps = [rf"Solve \({L(equation)}\) for \({v}\) over the real numbers."]
         if equation.rhs != 0:
             steps.append(rf"Move everything to one side: \({L(f)} = 0\)")
+        before_method = len(steps)
         formula = L(equation)
-        poly = sp.Poly(f, var) if f.is_polynomial(var) else None
-        if poly is not None and all(c.is_number for c in poly.all_coeffs()):
-            if poly.degree() == 1:
-                a, b = poly.all_coeffs()
-                formula = rf"a{v} + b = 0 \;\Rightarrow\; {v} = -\frac{{b}}{{a}}"
-                steps.append(rf"Linear equation with \(a = {L(a)},\ b = {L(b)}\): "
-                             rf"\({v} = -\frac{{{L(b)}}}{{{L(a)}}}\)")
-            elif poly.degree() == 2:
-                a, b, c = poly.all_coeffs()
-                disc = b**2 - 4 * a * c
-                formula = rf"{v} = \frac{{-b \pm \sqrt{{b^2 - 4ac}}}}{{2a}}"
-                steps.append(rf"Quadratic \(a{v}^2 + b{v} + c = 0\) with "
-                             rf"\(a = {L(a)},\ b = {L(b)},\ c = {L(c)}\)")
-                count = ("two real roots" if disc > 0 else
-                         "one repeated real root" if disc == 0 else "no real roots")
-                steps.append(rf"Discriminant \(b^2 - 4ac\): \(\Delta = {L(disc)}\), "
-                             f"so there {'is' if disc == 0 else 'are'} {count}.")
-                steps.append(rf"Apply the quadratic formula: \({formula}\)")
-        if len(steps) == 1 + (equation.rhs != 0):
+        poly = _numeric_poly(f, var)
+        numeric = False
+
+        if poly is not None and poly.degree() > MAX_EXACT_DEGREE:
+            solutions, numeric = self._polynomial_nroots(poly, steps), True
+        else:
+            solutions = sp.solveset(f, var, sp.S.Reals)
+            if isinstance(solutions, sp.ConditionSet):
+                solutions, numeric = self._solve_fallback(f, var, steps)
+            elif not isinstance(solutions, sp.FiniteSet) and (
+                    poly is not None or _real_candidates(solutions) is not None):
+                solutions = self._decide_real(solutions, poly, steps)
+        if solutions == sp.S.EmptySet:
+            raise ToolInputError(self._no_real_solutions(f, var, poly))
+
+        if poly is not None and not numeric and poly.degree() == 1:
+            a, b = poly.all_coeffs()
+            formula = rf"a{v} + b = 0 \;\Rightarrow\; {v} = -\frac{{b}}{{a}}"
+            steps.append(rf"Linear equation with \(a = {L(a)},\ b = {L(b)}\): "
+                         rf"\({v} = -\frac{{{L(b)}}}{{{L(a)}}}\)")
+        elif poly is not None and not numeric and poly.degree() == 2:
+            a, b, c = poly.all_coeffs()
+            disc = b**2 - 4 * a * c
+            formula = rf"{v} = \frac{{-b \pm \sqrt{{b^2 - 4ac}}}}{{2a}}"
+            steps.append(rf"Quadratic \(a{v}^2 + b{v} + c = 0\) with "
+                         rf"\(a = {L(a)},\ b = {L(b)},\ c = {L(c)}\)")
+            count = ("two real roots" if disc > 0 else
+                     "one repeated real root" if disc == 0 else "no real roots")
+            steps.append(rf"Discriminant \(b^2 - 4ac\): \(\Delta = {L(disc)}\), "
+                         f"so there {'is' if disc == 0 else 'are'} {count}.")
+            steps.append(rf"Apply the quadratic formula: \({formula}\)")
+        if len(steps) == before_method:
             steps.append("Solved with SymPy's solveset.")
 
         extra, x_range, approximation = [], (-10.0, 10.0), None
         if isinstance(solutions, sp.FiniteSet):
-            ordered = sorted(solutions, key=lambda s: float(sp.N(s)) if s.is_real else 0.0)
-            answer_latex = r",\quad ".join(f"{v} = {L(s)}" for s in ordered)
-            numeric = sorted(float(sp.N(s)) for s in solutions if s.is_real)
-            if any(s.is_real and not s.is_Integer for s in solutions):
-                approximation = ", ".join(f"{n:.6g}" for n in numeric)
+            real_values = sorted(float(sp.N(s)) for s in solutions if s.is_real)
             if numeric:
-                extra.append(_markers("solutions", numeric, [0.0] * len(numeric)))
-                x_range = _range_around(numeric)
+                answer_latex = (r",\quad ".join(rf"{v} \approx {n:.6g}" for n in real_values)
+                                + r"\quad \text{(numeric)}")
+            else:
+                ordered = sorted(solutions, key=lambda s: float(sp.N(s)) if s.is_real else 0.0)
+                answer_latex = r",\quad ".join(f"{v} = {L(s)}" for s in ordered)
+                if any(s.is_real and not s.is_Integer for s in solutions):
+                    approximation = ", ".join(f"{n:.6g}" for n in real_values)
+            if len(answer_latex) > MAX_LATEX:
+                answer_latex = rf"\text{{({len(solutions)} solutions; too long to display)}}"
+            if real_values:
+                extra.append(_markers("solutions", real_values, [0.0] * len(real_values)))
+                x_range = _range_around(real_values)
         else:
             answer_latex = rf"{v} \in {L(solutions)}"
         steps.append(rf"Solutions: \({answer_latex}\)")
@@ -386,6 +550,62 @@ class MathEngine(Tool):
             plot=build_plot(f, var, x_range, extra=extra),
         )
 
+    def _polynomial_nroots(self, poly, steps):
+        try:
+            roots = poly.nroots(n=15, maxsteps=100)
+        except NoConvergence:
+            raise ToolInputError("Couldn't find the roots numerically (no convergence).")
+        steps.append(f"The polynomial has degree {poly.degree()}, above {MAX_EXACT_DEGREE}, so "
+                     "its roots are found numerically with SymPy's nroots (15 significant "
+                     "digits) instead of exactly.")
+        return sp.FiniteSet(*[r for r in roots if r.is_real])
+
+    def _decide_real(self, solutions, poly, steps):
+        """solveset returned Reals ∩ {candidates} without deciding which are real."""
+        if poly is not None:
+            steps.append("SymPy couldn't tell which roots are real, so the real roots were "
+                         "isolated exactly with real_roots.")
+            return sp.FiniteSet(*sp.real_roots(poly))
+        steps.append("SymPy couldn't tell which candidate solutions are real, so each was "
+                     "checked numerically (50 significant digits).")
+        return sp.FiniteSet(*[c for c in _real_candidates(solutions) if _is_real(c)])
+
+    def _solve_fallback(self, f, var, steps):
+        """solveset failed: try solve (e.g. Lambert W), then a numeric search."""
+        try:
+            candidates = sp.solve(f, var)
+        except (NotImplementedError, ValueError, TypeError):
+            candidates = []
+        real = [c for c in candidates if c.free_symbols or _is_real(c)]
+        if real:
+            steps.append("SymPy's solveset couldn't solve this; SymPy's solve found the "
+                         "solutions below, but it may not list every solution (e.g. other "
+                         "branches or periodic repeats).")
+            if len(real) < len(candidates):
+                steps.append(f"Dropped {len(candidates) - len(real)} complex value(s).")
+            return sp.FiniteSet(*real), False
+        if f.free_symbols != {var}:
+            raise ToolInputError("SymPy couldn't solve this equation exactly.")
+        lo, hi = NUMERIC_RANGE
+        roots = numeric_real_roots(f, var)
+        if not roots:
+            raise ToolInputError("SymPy couldn't solve this exactly, and no real roots were "
+                                 f"found numerically in [{lo}, {hi}].")
+        steps.append(f"No exact solution was found, so real roots in [{lo}, {hi}] were found "
+                     "numerically: sign changes on a fine grid, refined by bisection. Roots "
+                     f"outside [{lo}, {hi}], or where the curve touches zero without crossing "
+                     "it, may be missed.")
+        return sp.FiniteSet(*[sp.Float(r, 15) for r in roots]), True
+
+    def _no_real_solutions(self, f, var, poly):
+        message = "No real solutions."
+        if poly is not None and poly.degree() > MAX_EXACT_DEGREE:
+            return message + f" All {poly.degree()} roots are complex (found numerically)."
+        complex_solutions = sp.solveset(f, var, sp.S.Complexes)
+        if isinstance(complex_solutions, sp.FiniteSet) and complex_solutions:
+            message += f" Complex solutions: {complex_list(complex_solutions)}."
+        return message
+
     # --- calculus ---
 
     def differentiate(self, f, var):
@@ -398,6 +618,8 @@ class MathEngine(Tool):
         steps.append(rf"Result: \({L(derivative)}\)")
         if answer != derivative:
             steps.append(rf"Simplified: \({L(answer)}\)")
+        if note := size_note(answer):
+            steps.append(note)
         return Result(
             answer=answer,
             answer_latex=L(answer),
@@ -448,6 +670,8 @@ class MathEngine(Tool):
         elif value.is_infinite:
             steps.append("The integral diverges.")
         steps.append(rf"Result: \({L(value)}\)")
+        if note := size_note(value):
+            steps.append(note)
 
         x_range = (-10.0, 10.0)
         area_lo, area_hi = (float(sp.N(bound)) if bound.is_finite else None for bound in (a, b))
@@ -487,6 +711,8 @@ class MathEngine(Tool):
         if sp.simplify(sp.diff(antiderivative, var) - f) == 0:
             steps.append(rf"Check: \(\frac{{d}}{{d{v}}}\left[{L(antiderivative)}\right] = "
                          rf"{L(f)}\) ✓")
+        if note := size_note(antiderivative):
+            steps.append(note)
         return Result(
             answer=antiderivative,
             answer_latex=f"{L(antiderivative)} + C",
@@ -551,10 +777,14 @@ class MathEngine(Tool):
                              "cancelling common factors) and keeps the simplest equivalent form.")
 
     def expand(self, f, var):
+        _check_terms(f)
         return self._rewrite(f, var, sp.expand(f), "Expand",
                              "Expanding multiplies out products and powers into a sum of terms.")
 
     def factor(self, f, var):
+        if f.is_Integer:
+            return self._factor_integer(int(f))
+        _check_terms(f)  # factoring expands first
         return self._rewrite(f, var, sp.factor(f), "Factor",
                              "Factoring writes the expression as a product of factors that "
                              "can't be split further using rational numbers.")
@@ -564,6 +794,8 @@ class MathEngine(Tool):
         if answer == f:
             steps.append("It's already in that form.")
         steps.append(rf"Result: \({L(answer)}\)")
+        if note := size_note(answer):
+            steps.append(note)
         return Result(
             answer=answer,
             answer_latex=L(answer),
@@ -573,4 +805,30 @@ class MathEngine(Tool):
             steps=steps,
             explanation=explanation,
             plot=build_plot(f, var),
+        )
+
+    def _factor_integer(self, n):
+        if abs(n) <= 1:
+            raise ToolInputError(f"{n} has no prime factorization.")
+        digits = len(str(abs(n)))
+        if digits > MAX_FACTOR_DIGITS:
+            raise ToolInputError(f"{digits}-digit integers can take too long to factor "
+                                 f"(limit {MAX_FACTOR_DIGITS} digits).")
+        factors = sp.factorint(n)  # {prime: exponent}; -1 for negative numbers
+        latex = r" \cdot ".join(
+            f"{p}^{{{e}}}" if e > 1 else str(p) for p, e in sorted(factors.items())
+        )
+        steps = [f"Find the prime factors of {n} with SymPy's factorint (trial division, "
+                 "then faster methods for large factors)."]
+        if factors == {n: 1}:
+            steps.append(f"{n} is prime.")
+        steps.append(rf"Check: \({latex} = {n}\)")
+        return Result(
+            answer=factors,
+            answer_latex=latex,
+            formula=rf"{n} = {latex}",
+            variables=[],
+            steps=steps,
+            explanation="Every integer greater than 1 is a product of primes in exactly one way "
+                        "(the fundamental theorem of arithmetic).",
         )

@@ -10,6 +10,8 @@ from tools.unit_registry import build_unit_registry
 
 # One registry for the whole app: quantities from different registries can't be mixed.
 ureg = build_unit_registry()
+# Quantities unpickled in another process (see tools/worker.py) must attach to this registry.
+pint.set_application_registry(ureg)
 
 DISPLAY_SIG_FIGS = 6
 

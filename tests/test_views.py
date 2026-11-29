@@ -1,3 +1,5 @@
+from tools.base import ToolInputError
+
 URL = "/tools/unit-converter/"
 HTMX = {"HX-Request": "true"}
 
@@ -127,3 +129,15 @@ def test_math_input_error_is_shown(client):
     data = {"expression": "x^2 + 1 = 0", "operation": "solve", "variable": "x"}
     html = client.post(MATH_URL, data, headers=HTMX).content.decode()
     assert "alert-danger" in html and "No real solutions" in html
+
+
+def test_views_compute_in_the_worker(client, monkeypatch):
+    from tools import worker
+
+    def too_slow(tool, values):
+        raise ToolInputError("This took longer than 5 s and was stopped.")
+
+    monkeypatch.setattr(worker, "compute", too_slow)
+    data = {"expression": "x", "operation": "simplify", "variable": "x"}
+    html = client.post(MATH_URL, data, headers=HTMX).content.decode()
+    assert "alert-danger" in html and "longer than 5 s" in html

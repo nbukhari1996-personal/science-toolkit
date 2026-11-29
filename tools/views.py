@@ -1,7 +1,7 @@
 from django.http import Http404
 from django.shortcuts import render
 
-from tools import registry
+from tools import registry, worker
 from tools.base import ToolInputError
 from tools.forms import build_form
 
@@ -29,7 +29,7 @@ def tool_detail(request, slug):
     context["form"] = form
     if form.is_valid():
         try:
-            context["result"] = tool.compute(**form.cleaned_data)
+            context["result"] = worker.compute(tool, form.cleaned_data)
         except ToolInputError as e:
             context["errors"] = [str(e)]
     else:
