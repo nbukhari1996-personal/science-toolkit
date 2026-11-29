@@ -5,7 +5,11 @@
 {% elif result %}
   <div class="card">
     <div class="card-body">
-      <div class="answer mb-3">{{ result.answer_display }}</div>
+      <div class="answer">
+        {% if result.answer_latex %}\(\displaystyle {{ result.answer_latex }}\){% else %}{{ result.answer_display }}{% endif %}
+      </div>
+      {% if result.approximation %}<div class="text-secondary">≈ {{ result.approximation }}</div>{% endif %}
+      <div class="mb-3"></div>
 
       <h2 class="h6 text-secondary">Formula</h2>
       <div class="mb-2">\[{{ result.formula }}\]</div>
@@ -17,6 +21,25 @@
       <ol class="small">
         {% for step in result.steps %}<li>{{ step }}</li>{% endfor %}
       </ol>
+
+      {% if result.plot %}
+        <h2 class="h6 text-secondary">Plot</h2>
+        <div id="plot" class="mb-3"></div>
+        {{ result.plot|json_script:"plot-data" }}
+        <script>
+          (() => {
+            // Plotly is large, so it's loaded only once a result has a plot.
+            const figure = JSON.parse(document.getElementById("plot-data").textContent);
+            const draw = () => Plotly.newPlot("plot", figure.data, figure.layout,
+                                              {responsive: true, displaylogo: false});
+            if (window.Plotly) return draw();
+            const script = document.createElement("script");
+            script.src = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js";
+            script.onload = draw;
+            document.head.appendChild(script);
+          })();
+        </script>
+      {% endif %}
 
       <h2 class="h6 text-secondary">Explanation</h2>
       <p class="small mb-0">{{ result.explanation }}</p>

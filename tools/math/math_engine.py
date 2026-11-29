@@ -1,0 +1,576 @@
+"""Math engine: solve, simplify, expand, factor, differentiate, integrate and take limits."""
+
+import re
+import string
+
+import numpy as np
+import sympy as sp
+from sympy.integrals.risch import NonElementaryIntegral
+from sympy.parsing.sympy_parser import (
+    convert_xor,
+    implicit_application,
+    implicit_multiplication,
+    parse_expr,
+    standard_transformations,
+)
+
+from tools.base import Input, Result, Tool, ToolInputError
+from tools.registry import register
+
+MAX_LENGTH = 300
+MAX_EXPONENT = 10_000  # larger exact powers (e.g. 9^9^9) would take forever to compute
+
+FUNCTIONS = {
+    "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "cot": sp.cot, "sec": sp.sec, "csc": sp.csc,
+    "asin": sp.asin, "acos": sp.acos, "atan": sp.atan,
+    "arcsin": sp.asin, "arccos": sp.acos, "arctan": sp.atan,
+    "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh,
+    "exp": sp.exp, "ln": sp.log, "log": sp.log, "sqrt": sp.sqrt, "abs": sp.Abs,
+}
+CONSTANTS = {"pi": sp.pi, "e": sp.E, "E": sp.E, "oo": sp.oo, "inf": sp.oo}
+
+# parse_expr turns the text into Python code and eval()s it. That's only safe because
+# _check_tokens lets through nothing but numbers, operators and the names below, and
+# the code runs with no builtins: there is no way to reach attributes or other objects.
+_GLOBALS = {
+    "__builtins__": {},
+    **{cls.__name__: cls for cls in (sp.Symbol, sp.Integer, sp.Float, sp.Rational,
+                                     sp.Add, sp.Mul, sp.Pow)},
+    **FUNCTIONS,
+}
+_LOCALS = {**{c: sp.Symbol(c) for c in string.ascii_letters}, **CONSTANTS}
+_TRANSFORMS = standard_transformations + (
+    implicit_multiplication, implicit_application, convert_xor,
+)
+_TOKEN = re.compile(r"\s+|\d+\.?\d*|\.\d+|[A-Za-z]+|[-+*/^(),=]")
+
+OPERATIONS = {
+    "solve": "Solve",
+    "simplify": "Simplify",
+    "expand": "Expand",
+    "factor": "Factor",
+    "differentiate": "Differentiate",
+    "integrate": "Integrate",
+    "limit": "Limit",
+}
+
+BLUE, DARK, AREA = "#0d6efd", "#212529", "rgba(13, 110, 253, 0.2)"
+
+
+# --- parsing ---
+
+def _check_tokens(text):
+    pos = 0
+    while pos < len(text):
+        match = _TOKEN.match(text, pos)
+        if not match:
+            raise ToolInputError(
+                f"Not allowed: {text[pos]!r}. Use numbers, letters, + - * / ^ ( ) and =."
+            )
+        token = match.group()
+        if token.isalpha() and len(token) > 1 and token not in FUNCTIONS | CONSTANTS:
+            raise ToolInputError(
+                f"Unknown name {token!r}. Known functions: {', '.join(sorted(FUNCTIONS))}. "
+                "Variables are single letters; write products as x*y or x y."
+            )
+        pos = match.end()
+
+
+def _check_exponents(expr):
+    for node in sp.preorder_traversal(expr):
+        if node.is_Pow and node.exp.is_number and abs(sp.N(node.exp)) > MAX_EXPONENT:
+            raise ToolInputError(f"Exponent is too large (limit {MAX_EXPONENT}).")
+
+
+def parse(text):
+    """Parse an expression (no '='): ^ means power, 2x means 2*x, e is Euler's number."""
+    text = text.strip()
+    if not text:
+        raise ToolInputError("Enter an expression.")
+    if len(text) > MAX_LENGTH:
+        raise ToolInputError(f"Expression is too long (limit {MAX_LENGTH} characters).")
+    _check_tokens(text)
+    try:
+        options = {"local_dict": dict(_LOCALS), "global_dict": dict(_GLOBALS),
+                   "transformations": _TRANSFORMS}
+        _check_exponents(parse_expr(text, evaluate=False, **options))
+        expr = parse_expr(text, **options)
+    except ToolInputError:
+        raise
+    except Exception:  # SyntaxError, TokenError, TypeError, ... from malformed input
+        raise ToolInputError(f"Couldn't understand {text!r}. Check the brackets and operators.")
+    if expr.has(sp.nan, sp.zoo):
+        raise ToolInputError(f"{text!r} is undefined (e.g. division by zero).")
+    return expr
+
+
+def parse_variable(text):
+    text = text.strip()
+    if text in ("e", "E"):
+        raise ToolInputError("e is Euler's number; choose another letter for the variable.")
+    if not re.fullmatch(r"[A-Za-z]", text):
+        raise ToolInputError("The variable must be a single letter, e.g. x or t.")
+    return sp.Symbol(text)
+
+
+def parse_number(text, name):
+    value = parse(text)
+    if value.free_symbols or value.is_extended_real is not True:
+        raise ToolInputError(f"The {name} must be a number, e.g. 0, pi/2, oo (∞) or -oo.")
+    return value
+
+
+# --- formatting ---
+
+L = sp.latex
+
+
+def plain(value):
+    """Short plain-text form for messages, e.g. "-∞", "1 + 2*i"."""
+    return str(value).replace("oo", "∞").replace("I", "i")
+
+
+def approximate(value):
+    """6-significant-figure decimal, only where it adds information."""
+    if not value.is_number or value.is_Integer or value.is_Float:
+        return None
+    number = sp.N(value, 15)  # also evaluates integrals SymPy found no closed form for
+    if not (number.is_Float and number.is_finite):  # complex, infinite or unevaluated
+        return None
+    return f"{float(number):.6g}"
+
+
+# --- differentiation rules ---
+
+def derivative_rules(expr, var):
+    """Names and formulas of the rules sp.diff uses on expr, in the order first met."""
+    v = L(var)
+    d = rf"\frac{{d}}{{d{v}}}"
+    rules = {}
+    add = rules.setdefault
+    chain = rf"{d} f(g({v})) = f'(g({v}))\,g'({v})"
+
+    def walk(e):
+        if not e.has(var) or e == var:
+            return
+        if e.is_Add:
+            add("Sum rule", r"(u + v)' = u' + v'")
+            if any(not term.has(var) for term in e.args):
+                add("Constant rule", rf"{d}\,c = 0")
+            for term in e.args:
+                walk(term)
+        elif e.is_Mul:
+            dependent = [factor for factor in e.args if factor.has(var)]
+            if len(dependent) > 1:
+                add("Product rule", r"(u\,v)' = u'\,v + u\,v'")
+            else:
+                add("Constant multiple rule", r"(c\,u)' = c\,u'")
+            for factor in dependent:
+                walk(factor)
+        elif e.is_Pow:
+            base, exponent = e.args
+            if not exponent.has(var):
+                add("Power rule", rf"{d}\,{v}^n = n\,{v}^{{n-1}}")
+                inner = base
+            elif not base.has(var):
+                add("Exponential rule", rf"{d}\,a^{{{v}}} = a^{{{v}}} \ln a")
+                inner = exponent
+            else:
+                add("Logarithmic differentiation",
+                    r"(u^w)' = u^w \left(w' \ln u + \frac{w\,u'}{u}\right)")
+                walk(base)
+                walk(exponent)
+                return
+            if inner != var:
+                add("Chain rule", chain)
+            walk(inner)
+        elif isinstance(e, sp.Function) and len(e.args) == 1:
+            func = type(e)
+            name = {"exp": "Exponential rule", "log": "Logarithm rule"}.get(
+                func.__name__, f"Derivative of {func.__name__}"
+            )
+            add(name, rf"{d} {L(func(var))} = {L(sp.diff(func(var), var))}")
+            if e.args[0] != var:
+                add("Chain rule", chain)
+            walk(e.args[0])
+
+    walk(expr)
+    return list(rules.items())
+
+
+# --- plotting ---
+
+def _sample(expr, var, xs):
+    """Values of expr at xs as a JSON-safe list: None where undefined, complex or off-scale."""
+    try:
+        with np.errstate(all="ignore"):
+            raw = np.broadcast_to(np.asarray(sp.lambdify(var, expr, "numpy")(xs)), xs.shape)
+            if np.iscomplexobj(raw):
+                raw = np.where(np.abs(raw.imag) < 1e-12, raw.real, np.nan)
+            ys = raw.astype(float)
+    except (TypeError, ValueError, NameError, ZeroDivisionError, AttributeError):
+        return None
+    finite = ys[np.isfinite(ys)]
+    if finite.size == 0:
+        return None
+    # Hide values far off the typical scale (e.g. near asymptotes) so they don't flatten the plot.
+    lo, hi = np.percentile(finite, [5, 95])
+    span = (hi - lo) or 1.0
+    keep = np.isfinite(ys) & (ys > lo - 10 * span) & (ys < hi + 10 * span)
+    return [float(y) if k else None for y, k in zip(ys, keep)]
+
+
+def _line(name, expr, var, xs, color, dash="solid"):
+    ys = _sample(expr, var, xs)
+    if ys is None:
+        return None
+    return {"type": "scatter", "mode": "lines", "name": name, "x": xs.tolist(), "y": ys,
+            "line": {"color": color, "dash": dash}}
+
+
+def _markers(name, xs, ys):
+    return {"type": "scatter", "mode": "markers", "name": name, "x": xs, "y": ys,
+            "marker": {"color": DARK, "size": 9}}
+
+
+def build_plot(f, var, x_range=(-10.0, 10.0), lines=(), extra=()):
+    """Plot f (plus any (name, expr) `lines` and extra traces) if f is a function of var alone."""
+    if f.free_symbols != {var}:
+        return None
+    xs = np.linspace(*x_range, 600)
+    v = L(var) if len(str(var)) == 1 else str(var)
+    traces = [_line(f"f({v})", f, var, xs, BLUE)]
+    traces += [_line(name, expr, var, xs, DARK, "dash") for name, expr in lines]
+    traces = [t for t in traces if t] + list(extra)
+    if not traces:
+        return None
+    return {
+        "data": traces,
+        "layout": {
+            "height": 340,
+            "margin": {"l": 50, "r": 20, "t": 10, "b": 40},
+            "xaxis": {"title": {"text": str(var)}, "zeroline": True},
+            "yaxis": {"zeroline": True},
+            "legend": {"orientation": "h", "y": -0.2},
+            "paper_bgcolor": "rgba(0,0,0,0)",
+            "plot_bgcolor": "#ffffff",
+        },
+    }
+
+
+def _range_around(points, pad=3.0):
+    lo, hi = min(points), max(points)
+    return lo - pad, hi + pad
+
+
+# --- operations ---
+
+def _is_integrate(values):
+    return values.get("operation") == "integrate"
+
+
+def _is_limit(values):
+    return values.get("operation") == "limit"
+
+
+@register
+class MathEngine(Tool):
+    slug = "math-engine"
+    name = "Math engine"
+    domain = "math"
+    summary = "Solve, simplify, expand, factor, differentiate, integrate and take limits exactly."
+    inputs = (
+        Input("expression", "Expression or equation", "text", default="sin(x)*x^2", wide=True,
+              help="Use ^ for powers; 2x means 2*x. Functions: sin, cos, tan, exp, ln, sqrt, "
+                   "abs, ... Constants: pi, e."),
+        Input("operation", "Operation", "choice", default="differentiate",
+              options=lambda values: list(OPERATIONS.items()), updates_form=True),
+        Input("variable", "Variable", "text", default="x"),
+        Input("lower", "Lower bound", "text", required=False, shown_if=_is_integrate,
+              help="Leave both bounds empty for an indefinite integral. oo means ∞."),
+        Input("upper", "Upper bound", "text", required=False, shown_if=_is_integrate),
+        Input("point", "Approaches", "text", default="0", shown_if=_is_limit,
+              help="e.g. 0, pi/2, oo (∞) or -oo"),
+    )
+    assumptions = (
+        "Results are exact (SymPy); decimals are shown to 6 significant figures.",
+        "Equations are solved over the real numbers.",
+        "log and ln are the natural logarithm. Antiderivatives are valid where defined: "
+        "e.g. ∫1/x dx is given as ln(x), which over all non-zero reals means ln|x|.",
+        "Two-sided limits require the left- and right-hand limits to agree.",
+    )
+
+    def compute(self, expression, operation, variable, lower="", upper="", point=""):
+        if operation not in OPERATIONS:
+            raise ToolInputError(f"Unsupported operation: {operation!r}.")
+        var = parse_variable(variable)
+        if expression.count("=") > 1:
+            raise ToolInputError("Use at most one '=' in an equation.")
+        if "=" in expression:
+            if operation != "solve":
+                raise ToolInputError("'=' is only allowed when solving an equation.")
+            left, right = (parse(side) for side in expression.split("="))
+            return self.solve(left - right, var, sp.Eq(left, right, evaluate=False))
+        f = parse(expression)
+        if operation == "solve":
+            return self.solve(f, var, sp.Eq(f, 0, evaluate=False))
+        if operation == "integrate":
+            return self.integrate(f, var, lower, upper)
+        if operation == "limit":
+            return self.limit(f, var, point)
+        return getattr(self, operation)(f, var)
+
+    # --- solve ---
+
+    def solve(self, f, var, equation):
+        v = L(var)
+        solutions = sp.solveset(f, var, sp.S.Reals)
+        if solutions is sp.S.EmptySet:
+            complex_solutions = sp.solveset(f, var, sp.S.Complexes)
+            message = "No real solutions."
+            if isinstance(complex_solutions, sp.FiniteSet) and complex_solutions:
+                roots = ", ".join(plain(s) for s in complex_solutions)
+                message += f" Complex solutions: {roots}."
+            raise ToolInputError(message)
+        if isinstance(solutions, sp.ConditionSet):
+            raise ToolInputError("SymPy couldn't solve this equation exactly.")
+
+        steps = [rf"Solve \({L(equation)}\) for \({v}\) over the real numbers."]
+        if equation.rhs != 0:
+            steps.append(rf"Move everything to one side: \({L(f)} = 0\)")
+        formula = L(equation)
+        poly = sp.Poly(f, var) if f.is_polynomial(var) else None
+        if poly is not None and all(c.is_number for c in poly.all_coeffs()):
+            if poly.degree() == 1:
+                a, b = poly.all_coeffs()
+                formula = rf"a{v} + b = 0 \;\Rightarrow\; {v} = -\frac{{b}}{{a}}"
+                steps.append(rf"Linear equation with \(a = {L(a)},\ b = {L(b)}\): "
+                             rf"\({v} = -\frac{{{L(b)}}}{{{L(a)}}}\)")
+            elif poly.degree() == 2:
+                a, b, c = poly.all_coeffs()
+                disc = b**2 - 4 * a * c
+                formula = rf"{v} = \frac{{-b \pm \sqrt{{b^2 - 4ac}}}}{{2a}}"
+                steps.append(rf"Quadratic \(a{v}^2 + b{v} + c = 0\) with "
+                             rf"\(a = {L(a)},\ b = {L(b)},\ c = {L(c)}\)")
+                count = ("two real roots" if disc > 0 else
+                         "one repeated real root" if disc == 0 else "no real roots")
+                steps.append(rf"Discriminant \(b^2 - 4ac\): \(\Delta = {L(disc)}\), "
+                             f"so there {'is' if disc == 0 else 'are'} {count}.")
+                steps.append(rf"Apply the quadratic formula: \({formula}\)")
+        if len(steps) == 1 + (equation.rhs != 0):
+            steps.append("Solved with SymPy's solveset.")
+
+        extra, x_range, approximation = [], (-10.0, 10.0), None
+        if isinstance(solutions, sp.FiniteSet):
+            ordered = sorted(solutions, key=lambda s: float(sp.N(s)) if s.is_real else 0.0)
+            answer_latex = r",\quad ".join(f"{v} = {L(s)}" for s in ordered)
+            numeric = sorted(float(sp.N(s)) for s in solutions if s.is_real)
+            if any(s.is_real and not s.is_Integer for s in solutions):
+                approximation = ", ".join(f"{n:.6g}" for n in numeric)
+            if numeric:
+                extra.append(_markers("solutions", numeric, [0.0] * len(numeric)))
+                x_range = _range_around(numeric)
+        else:
+            answer_latex = rf"{v} \in {L(solutions)}"
+        steps.append(rf"Solutions: \({answer_latex}\)")
+
+        return Result(
+            answer=solutions,
+            answer_latex=answer_latex,
+            approximation=approximation,
+            formula=formula,
+            variables=[(v, "the unknown")],
+            steps=steps,
+            explanation=f"A solution is a value of {var} that makes both sides equal. "
+                        "On the plot, the solutions are where the curve crosses zero.",
+            plot=build_plot(f, var, x_range, extra=extra),
+        )
+
+    # --- calculus ---
+
+    def differentiate(self, f, var):
+        v = L(var)
+        derivative = sp.diff(f, var)
+        simpler = sp.simplify(derivative)
+        answer = simpler if sp.count_ops(simpler) < sp.count_ops(derivative) else derivative
+        steps = [rf"Differentiate \({L(f)}\) with respect to \({v}\)."]
+        steps += [rf"{name}: \({rule}\)" for name, rule in derivative_rules(f, var)]
+        steps.append(rf"Result: \({L(derivative)}\)")
+        if answer != derivative:
+            steps.append(rf"Simplified: \({L(answer)}\)")
+        return Result(
+            answer=answer,
+            answer_latex=L(answer),
+            formula=rf"\frac{{d}}{{d{v}}}\left[{L(f)}\right]",
+            variables=[(v, "the variable"), ("u, v", "parts of the expression")],
+            steps=steps,
+            explanation=f"The derivative is the rate of change of the expression as {var} "
+                        "changes: the slope of its graph at each point. It's found by "
+                        "applying the rules listed in the steps to each part of the expression.",
+            plot=build_plot(f, var, lines=[(f"f′({v})", answer)]),
+        )
+
+    def integrate(self, f, var, lower, upper):
+        if bool(lower.strip()) != bool(upper.strip()):
+            raise ToolInputError("Enter both bounds for a definite integral, or neither "
+                                 "for an indefinite one.")
+        v = L(var)
+        antiderivative = sp.integrate(f, var)
+        has_closed_form = not antiderivative.has(sp.Integral)
+        if not lower.strip():
+            return self._indefinite(f, var, antiderivative, has_closed_form)
+
+        a, b = parse_number(lower, "lower bound"), parse_number(upper, "upper bound")
+        value = sp.integrate(f, (var, a, b))
+        # SymPy's NonElementaryIntegral (no closed form) silently refuses to evalf;
+        # a plain Integral with the same arguments evaluates numerically.
+        value = value.replace(NonElementaryIntegral, sp.Integral)
+        if value.has(sp.nan, sp.zoo):
+            raise ToolInputError("The integral is undefined over this interval.")
+
+        steps = [rf"Integrate \({L(f)}\) from \({v} = {L(a)}\) to \({v} = {L(b)}\)."]
+        if has_closed_form:
+            steps.append(rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)")
+            if a.is_finite and b.is_finite:
+                ftc = antiderivative.subs(var, b) - antiderivative.subs(var, a)
+                if value.is_finite and sp.simplify(ftc - value) == 0:
+                    steps.append(rf"\(F(b) - F(a) = {L(antiderivative.subs(var, b))} - "
+                                 rf"\left({L(antiderivative.subs(var, a))}\right) = {L(value)}\)")
+                else:
+                    steps.append("The integrand isn't continuous on the interval, so the "
+                                 "fundamental theorem doesn't apply directly; SymPy evaluates "
+                                 "it as an improper integral.")
+            else:
+                steps.append("An infinite bound makes this an improper integral: F at ±∞ "
+                             "is taken as a limit.")
+        if value.has(sp.Integral):
+            steps.append("SymPy found no closed form, so the value is computed numerically.")
+        elif value.is_infinite:
+            steps.append("The integral diverges.")
+        steps.append(rf"Result: \({L(value)}\)")
+
+        x_range = (-10.0, 10.0)
+        area_lo, area_hi = (float(sp.N(bound)) if bound.is_finite else None for bound in (a, b))
+        if area_lo is not None and area_hi is not None:
+            pad = max(0.25 * abs(area_hi - area_lo), 1.0)
+            x_range = (min(area_lo, area_hi) - pad, max(area_lo, area_hi) + pad)
+        lo = max(x_range[0], area_lo) if area_lo is not None else x_range[0]
+        hi = min(x_range[1], area_hi) if area_hi is not None else x_range[1]
+        extra = []
+        area_xs = np.linspace(min(lo, hi), max(lo, hi), 200)
+        area_ys = _sample(f, var, area_xs) if f.free_symbols == {var} else None
+        if area_ys is not None:
+            extra.append({"type": "scatter", "mode": "lines", "name": "area", "x": area_xs.tolist(),
+                          "y": area_ys, "fill": "tozeroy", "fillcolor": AREA,
+                          "line": {"width": 0}})
+
+        return Result(
+            answer=value,
+            answer_latex=L(value),
+            approximation=approximate(value),
+            formula=rf"\int_{{{L(a)}}}^{{{L(b)}}} f({v})\,d{v} = F(b) - F(a)",
+            variables=[(v, "variable of integration"), ("F", r"an antiderivative: \(F' = f\)"),
+                       ("a, b", "lower and upper bounds")],
+            steps=steps,
+            explanation="The definite integral adds up f over the interval: the area between "
+                        "the curve and the axis, counting area below the axis as negative.",
+            plot=build_plot(f, var, x_range, extra=extra),
+        )
+
+    def _indefinite(self, f, var, antiderivative, has_closed_form):
+        v = L(var)
+        if not has_closed_form:
+            raise ToolInputError("No closed-form antiderivative found. For a numeric value, "
+                                 "give bounds for a definite integral.")
+        steps = [rf"Find \(F({v})\) with \(F'({v}) = {L(f)}\).",
+                 rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)"]
+        if sp.simplify(sp.diff(antiderivative, var) - f) == 0:
+            steps.append(rf"Check: \(\frac{{d}}{{d{v}}}\left[{L(antiderivative)}\right] = "
+                         rf"{L(f)}\) ✓")
+        return Result(
+            answer=antiderivative,
+            answer_latex=f"{L(antiderivative)} + C",
+            formula=rf"\int f({v})\,d{v} = F({v}) + C",
+            variables=[(v, "variable of integration"),
+                       ("C", "any constant: antiderivatives differ only by a constant")],
+            steps=steps,
+            explanation="An antiderivative reverses differentiation: a function whose "
+                        "derivative is the expression you entered.",
+            plot=build_plot(f, var, lines=[(f"F({v})", antiderivative)]),
+        )
+
+    def limit(self, f, var, point):
+        v = L(var)
+        p = parse_number(point, "point")
+        steps = [rf"Find \(\lim_{{{v} \to {L(p)}}} {L(f)}\)."]
+        if p.is_infinite:
+            value = sp.limit(f, var, p)
+            x_range = (0.0, 50.0) if p > 0 else (-50.0, 0.0)
+        else:
+            left, right = sp.limit(f, var, p, dir="-"), sp.limit(f, var, p, dir="+")
+            if left != right:
+                raise ToolInputError(f"The limit does not exist: from the left it is {plain(left)}, "
+                                     f"from the right {plain(right)}.")
+            value = right
+            pf = float(sp.N(p))
+            x_range = (pf - 5, pf + 5)
+        if isinstance(value, (sp.Limit, sp.AccumBounds)) or value.has(sp.nan):
+            raise ToolInputError("The limit does not exist (or SymPy couldn't determine it).")
+
+        if not p.is_infinite:
+            direct = f.subs(var, p)
+            if direct.is_finite and direct == value:
+                steps.append(rf"The expression is continuous there, so substitute "
+                             rf"\({v} = {L(p)}\): \({L(direct)}\)")
+            else:
+                steps.append(rf"Substituting \({v} = {L(p)}\) gives an indeterminate or undefined "
+                             "form, so SymPy evaluates the limit with series expansions.")
+            steps.append(rf"Left-hand limit = right-hand limit = \({L(value)}\)")
+        steps.append(rf"Result: \({L(value)}\)")
+
+        extra = []
+        if not p.is_infinite and value.is_finite:
+            extra.append(_markers("limit", [float(sp.N(p))], [float(sp.N(value))]))
+        return Result(
+            answer=value,
+            answer_latex=L(value),
+            approximation=approximate(value),
+            formula=rf"\lim_{{{v} \to {L(p)}}} {L(f)}",
+            variables=[(v, "the variable"), (L(p), "the point it approaches")],
+            steps=steps,
+            explanation=f"The limit is the value the expression gets closer and closer to as {var} "
+                        "approaches the point, even if the expression is undefined exactly there.",
+            plot=build_plot(f, var, x_range, extra=extra),
+        )
+
+    # --- algebra ---
+
+    def simplify(self, f, var):
+        return self._rewrite(f, var, sp.simplify(f), "Simplify",
+                             "SymPy tries identities (trigonometric, logarithm and power rules, "
+                             "cancelling common factors) and keeps the simplest equivalent form.")
+
+    def expand(self, f, var):
+        return self._rewrite(f, var, sp.expand(f), "Expand",
+                             "Expanding multiplies out products and powers into a sum of terms.")
+
+    def factor(self, f, var):
+        return self._rewrite(f, var, sp.factor(f), "Factor",
+                             "Factoring writes the expression as a product of factors that "
+                             "can't be split further using rational numbers.")
+
+    def _rewrite(self, f, var, answer, verb, explanation):
+        steps = [rf"{verb}: \({L(f)}\)"]
+        if answer == f:
+            steps.append("It's already in that form.")
+        steps.append(rf"Result: \({L(answer)}\)")
+        return Result(
+            answer=answer,
+            answer_latex=L(answer),
+            approximation=approximate(answer),
+            formula=rf"{L(f)} = {L(answer)}",
+            variables=[(L(var), "the variable")],
+            steps=steps,
+            explanation=explanation,
+            plot=build_plot(f, var),
+        )

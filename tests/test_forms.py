@@ -50,3 +50,20 @@ def test_category_select_triggers_htmx_refresh():
     assert attrs["hx-get"] == "/tools/unit-converter/"
     assert attrs["hx-target"] == "#tool-fields"
     assert "hx-get" not in build_form(converter).fields["from_unit"].widget.attrs
+
+
+math_engine = registry.get("math-engine")
+
+
+def test_fields_shown_only_for_their_operation():
+    assert set(build_form(math_engine).fields) == {"expression", "operation", "variable"}
+    integrate = build_form(math_engine, initial={"operation": "integrate"})
+    assert {"lower", "upper"} <= set(integrate.fields) and "point" not in integrate.fields
+    limit = build_form(math_engine, initial={"operation": "limit"})
+    assert "point" in limit.fields and "lower" not in limit.fields
+
+
+def test_optional_bounds_may_be_blank():
+    data = {"expression": "x", "operation": "integrate", "variable": "x", "lower": "", "upper": ""}
+    form = build_form(math_engine, data)
+    assert form.is_valid(), form.errors

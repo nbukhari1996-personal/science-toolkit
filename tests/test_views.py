@@ -94,3 +94,36 @@ def test_unit_outside_category_shows_error(client):
     data = {"value": "1", "category": "mass", "from_unit": "inch", "to_unit": "kilogram"}
     html = client.post(URL, data, headers=HTMX).content.decode()
     assert "alert-danger" in html and "From:" in html
+
+
+MATH_URL = "/tools/math-engine/"
+
+
+def test_index_lists_math_engine(client):
+    assert b"Math engine" in client.get("/").content
+
+
+def test_operation_change_shows_bounds(client):
+    html = client.get(MATH_URL, {"operation": "integrate"}, headers=HTMX).content.decode()
+    assert 'name="lower"' in html and 'name="upper"' in html
+
+
+def test_math_result_renders_latex_approximation_and_plot(client):
+    data = {"expression": "e^(-x^2)", "operation": "integrate", "variable": "x",
+            "lower": "-oo", "upper": "oo"}
+    html = client.post(MATH_URL, data, headers=HTMX).content.decode()
+    assert r"\(\displaystyle \sqrt{\pi}\)" in html
+    assert "≈ 1.77245" in html
+    assert 'id="plot-data"' in html and "plotly" in html
+
+
+def test_no_plot_markup_without_plot(client):
+    data = {"value": "1", "category": "length", "from_unit": "meter", "to_unit": "kilometer"}
+    html = client.post(URL, data, headers=HTMX).content.decode()
+    assert "plot-data" not in html and "plotly" not in html
+
+
+def test_math_input_error_is_shown(client):
+    data = {"expression": "x^2 + 1 = 0", "operation": "solve", "variable": "x"}
+    html = client.post(MATH_URL, data, headers=HTMX).content.decode()
+    assert "alert-danger" in html and "No real solutions" in html

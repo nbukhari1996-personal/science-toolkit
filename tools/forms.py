@@ -11,7 +11,11 @@ def build_form(tool, data=None, initial=None):
     values = {}
     for spec in tool.inputs:  # in order, so a default can depend on earlier inputs
         values[spec.name] = supplied.get(spec.name, _default(spec, values))
-    fields = {spec.name: _field(tool, spec, values) for spec in tool.inputs}
+    fields = {}
+    for spec in tool.inputs:
+        if spec.shown_if is None or spec.shown_if(values):
+            fields[spec.name] = _field(tool, spec, values)
+            fields[spec.name].wide = spec.wide  # read by the template for layout
     return type("ToolForm", (forms.Form,), fields)(data)
 
 
@@ -31,7 +35,7 @@ def _field(tool, spec, values):
             "hx-target": "#tool-fields",
             "hx-swap": "outerHTML",
         })
-    common = {"label": spec.label, "help_text": spec.help}
+    common = {"label": spec.label, "help_text": spec.help, "required": spec.required}
 
     if spec.kind == "number":
         # Decimal keeps the digits exactly as typed.

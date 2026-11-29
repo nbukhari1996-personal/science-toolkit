@@ -31,20 +31,28 @@ class Input:
     options: Callable[[dict[str, str]], list[tuple[str, str]] | None] | None = None
     # Changing this input re-renders the form (for options that depend on it).
     updates_form: bool = False
+    required: bool = True
+    # Show this input only when the function of the current values returns True.
+    shown_if: Callable[[dict[str, str]], bool] | None = None
+    wide: bool = False  # give the input a full-width row
 
 
 @dataclass
 class Result:
-    answer: pint.Quantity
+    answer: Any  # a pint.Quantity, or a SymPy object for exact math results
     formula: str  # LaTeX
     variables: list[tuple[str, str]]  # (LaTeX symbol, meaning with units)
-    steps: list[str]
+    steps: list[str]  # plain text; may contain inline LaTeX as \( ... \)
     explanation: str
     plot: dict[str, Any] | None = None  # Plotly figure dict
+    answer_latex: str | None = None  # shown instead of answer_display when set
+    approximation: str | None = None  # numeric value of an exact answer, e.g. "1.41421"
 
     @property
     def answer_display(self) -> str:
-        return format_quantity(self.answer)
+        if isinstance(self.answer, pint.Quantity):
+            return format_quantity(self.answer)
+        return str(self.answer)
 
 
 class Tool:
