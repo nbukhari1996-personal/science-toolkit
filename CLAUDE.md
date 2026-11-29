@@ -67,7 +67,7 @@ Stack: Python, Django + HTMX, SymPy, NumPy/SciPy, Pint, Plotly.
 - Tests: `pytest`
 
 ## Structure
-- `tools/<domain>/<tool>.py`: one tool per file (domains: math, physics, chemistry, units, stats)
+- `tools/<domain>/<tool>.py`: one tool per file (domains: math, physics, chemistry, units, stats, constants)
 - Every tool registers itself in `tools/registry.py` and follows the same interface:
   inputs (with units) → compute() → result, steps, explanation, optional plot
 - Templates and UI shared; never per-tool CSS

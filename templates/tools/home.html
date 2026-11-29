@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% load static %}
+{% block head %}<script defer src="{% static 'js/home.js' %}"></script>{% endblock %}
+{% block content %}
+<section class="ask text-center">
+  <h1 class="h2 mb-2">What do you want to work out?</h1>
+  <p class="text-secondary mb-4">Convert units, look up a physical constant, or solve, differentiate and integrate maths.</p>
+  <form id="ask-form" action="{% url 'index' %}" method="get" role="search"
+        hx-get="{% url 'ask' %}" hx-target="#answer">
+    <div class="ask-row">
+      <div class="math-input">
+        <label class="visually-hidden" for="id_q">Question</label>
+        <input id="id_q" type="text" name="q" value="{{ query }}" autocomplete="off"
+               class="form-control form-control-lg" placeholder="e.g. 5 ft to m"
+               data-placeholder="\text{Type maths}">
+      </div>
+      {# MathLive is loaded only when the maths editor is first switched on. Keep the version #}
+      {# the same as in tool_detail.html (a test checks); see the note there before upgrading. #}
+      <button type="button" class="btn btn-light border ask-toggle" data-math-toggle aria-pressed="false"
+              title="Maths editor" aria-label="Maths editor"
+              data-mathlive="https://cdn.jsdelivr.net/npm/mathlive@0.111.4/mathlive.min.js"
+              data-math-input-script="{% static 'js/math-input.js' %}">\(f(x)\)</button>
+      <button type="submit" class="btn btn-primary btn-lg" aria-label="Go"><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+    </div>
+    <input type="hidden" name="mode" value="{{ mode }}">
+  </form>
+  {% include "tools/_example_chips.html" %}
+</section>
+
+<div id="answer" class="ask-answer" aria-live="polite">{% include "tools/_answer.html" %}</div>
+
+<section class="categories" aria-label="Subjects">
+  <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
+    {% for item in categories %}
+      <div class="col">
+        <div class="card h-100 category">
+          <div class="card-body">
+            <h2 class="h5 mb-3"><i class="bi {{ item.category.icon }} text-primary me-2" aria-hidden="true"></i>{{ item.category.name }}</h2>
+            {% if item.tools %}
+              <div class="list-group{% if item.resources %} mb-3{% endif %}">
+                {% for tool in item.tools %}
+                  <a class="list-group-item list-group-item-action" href="{% url 'tool_detail' tool.slug %}">
+                    <div class="fw-semibold">{{ tool.name }}</div>
+                    <div class="small text-secondary">{{ tool.summary }}</div>
+                  </a>
+                {% endfor %}
+              </div>
+            {% else %}
+              <p class="small text-secondary">Tools coming soon.</p>
+            {% endif %}
+            {% if item.resources %}
+              <h3 class="h6 text-secondary">Recommended resources</h3>
+              <ul class="list-unstyled resources mb-0">
+                {% for resource in item.resources %}
+                  <li>
+                    <a href="{{ resource.url }}" target="_blank" rel="noopener noreferrer">{{ resource.name }}<span aria-hidden="true">&nbsp;↗&#xFE0E;</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+                    <div class="small text-secondary">{{ resource.description }}</div>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

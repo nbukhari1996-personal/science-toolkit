@@ -1,8 +1,10 @@
 import math
 import re
+from decimal import Decimal
 
 import pint
 
+from tools import router
 from tools.base import Input, Result, Tool, ToolInputError, format_quantity_long, format_unit, ureg
 from tools.registry import register
 
@@ -234,3 +236,25 @@ class UnitConverter(Tool):
             steps=[f"Given: {given}"] + steps,
             explanation=explanation,
         )
+
+
+# "5 ft to m", "convert 3.5 kg to lb", "100 degC in degF", "1e3 m -> km"
+_CONVERSION = re.compile(
+    r"^(?:convert\s+)?(?P<value>[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\s*(?P<from>.+?)"
+    r"\s+(?:to|in|into|as|->|→)\s+(?P<to>.+?)\s*\??$",
+    re.IGNORECASE,
+)
+
+
+@router.detector("units", priority=10, examples=("5 ft to m", "100 degF in degC", "60 mph in km/h"))
+def detect_conversion(query, mode):
+    match = _CONVERSION.match(query)
+    if not match:
+        return None
+    try:
+        parse_unit(match["from"]), parse_unit(match["to"])
+    except ToolInputError:
+        return None
+    values = {"value": Decimal(match["value"]), "category": ADVANCED,
+              "from_unit": match["from"].strip(), "to_unit": match["to"].strip()}
+    return router.Route("unit-converter", values, "Unit conversion")

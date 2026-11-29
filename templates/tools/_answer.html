@@ -1,0 +1,15 @@
+{% if route %}
+  <div class="answer-meta">
+    <span class="badge text-bg-light border">{{ route.description }}</span>
+    <a class="small" href="{{ open_url }}">Open in {{ tool.name }} →</a>
+  </div>
+  {% include "tools/_result.html" %}
+{% elif unrecognised %}
+  <div class="card">
+    <div class="card-body text-center">
+      <p class="fw-semibold mb-1">I can't compute that yet.</p>
+      <p class="small text-secondary mb-3">I can convert units, look up physical constants and work with maths. Try one of these:</p>
+      {% include "tools/_example_chips.html" %}
+    </div>
+  </div>
+{% endif %}

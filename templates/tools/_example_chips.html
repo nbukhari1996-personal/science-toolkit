@@ -1,0 +1,6 @@
+<div class="examples ask-examples">
+  {% for example in examples %}
+    <a class="btn btn-sm btn-light border" href="{% url 'index' %}?q={{ example|urlencode }}"
+       hx-get="{% url 'ask' %}?q={{ example|urlencode }}" hx-target="#answer" data-query="{{ example }}">{{ example }}</a>
+  {% endfor %}
+</div>

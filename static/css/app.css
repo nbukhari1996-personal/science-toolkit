@@ -142,3 +142,59 @@
     --bs-btn-hover-border-color: var(--bs-primary);
   }
 }
+
+/* Faint grid behind every page */
+body {
+  background-image:
+    linear-gradient(rgba(13, 110, 253, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(13, 110, 253, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Homepage (templates/tools/home.html) */
+.ask {
+  max-width: 48rem;
+  margin: 1.5rem auto 1.5rem;
+}
+.ask-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+.ask-row .math-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+.ask-row .math-input math-field {
+  min-height: 100%;
+  padding: 0.375rem 0.75rem;
+  font-size: 1.5rem;
+}
+.ask-toggle {
+  min-width: 3.25rem;
+}
+.ask-toggle.active {
+  color: var(--bs-primary);
+  background: rgba(13, 110, 253, 0.12);
+  border-color: var(--bs-primary) !important;
+}
+.ask-examples {
+  margin-top: 0.75rem;
+}
+.ask-answer {
+  max-width: 60rem;
+  margin: 0 auto 2rem;
+}
+.answer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.resources li + li {
+  margin-top: 0.5rem;
+}

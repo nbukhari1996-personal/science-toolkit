@@ -123,12 +123,13 @@
       if (event.key !== "Enter") return;
       event.preventDefault();
       const suggested = form.querySelector("[data-choice].btn-primary") || form.querySelector("[data-choice]");
-      suggested?.click();
+      if (suggested) suggested.click();
+      else form.requestSubmit();  // a form without operation buttons, e.g. the homepage
     });
 
     const toolbar = container.querySelector(".math-toolbar");
-    toolbar.hidden = false;
-    toolbar.querySelectorAll("[data-insert]").forEach((button) => {
+    if (toolbar) toolbar.hidden = false;
+    toolbar?.querySelectorAll("[data-insert]").forEach((button) => {
       button.addEventListener("click", () => {
         field.focus();
         field.insert(button.dataset.insert, { selectionMode: "placeholder" });
@@ -143,6 +144,8 @@
     });
     if (field.value) changed();  // preview for a value restored by the browser
   }
+
+  window.mathInput = { enhance };  // for inputs switched to maths later (the homepage toggle)
 
   htmx.onLoad((element) => {
     element.querySelectorAll?.("input[data-math-input]").forEach(enhance);

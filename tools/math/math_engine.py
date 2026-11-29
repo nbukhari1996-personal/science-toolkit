@@ -16,9 +16,10 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
+from tools import router
 from tools.base import Input, Preview, Result, Step, Tool, ToolInputError
 from tools.math import steps as step_engine
-from tools.math.latex import GREEK_NAMES, MAX_LATEX, _latex, display, displayable, interpret
+from tools.math.latex import GREEK_NAMES, MAX_LATEX, PLAIN_CONSTANTS, PLAIN_FUNCTIONS, _latex, display, displayable, interpret
 from tools.registry import register
 
 MAX_LENGTH = 1_000
@@ -912,3 +913,41 @@ class MathEngine(Tool):
             explanation="Every integer greater than 1 is a product of primes in exactly one way "
                         "(the fundamental theorem of arithmetic).",
         )
+
+
+# Words that start a maths query, and the operation they ask for.
+_OPERATION_WORDS = (
+    (r"(?:the\s+)?derivative\s+of|differentiate|d/dx", "differentiate"),
+    (r"(?:the\s+)?(?:integral|antiderivative)\s+of|integrate", "integrate"),
+    (r"solve", "solve"),
+    (r"simplify", "simplify"),
+    (r"factori[sz]e|factor", "factor"),
+    (r"expand", "expand"),
+    (r"evaluate|calculate|compute|what\s+is|what's", "evaluate"),
+)
+_MATH_WORDS = PLAIN_FUNCTIONS | PLAIN_CONSTANTS | GREEK_NAMES
+
+
+@router.detector("maths", priority=90, modes=("text", "math"),
+                 examples=("x^2 - 5x + 6 = 0", "derivative of sin(x)^2", "integrate x^2 from 0 to 3"))
+def detect_maths(query, mode):
+    expression, operation, bounds = query, None, {}
+    if mode == "text":
+        for pattern, name in _OPERATION_WORDS:
+            if match := re.match(rf"(?:{pattern})\s+(.+)$", query, re.IGNORECASE):
+                expression, operation = match[1].strip(), name
+                break
+        expression = expression.rstrip("?").strip()
+        if operation == "integrate" and (
+                match := re.match(r"(.+?)\s+from\s+(.+?)\s+to\s+(.+)$", expression, re.IGNORECASE)):
+            expression, bounds = match[1], {"lower": match[2], "upper": match[3]}
+        # English words mean it isn't maths ("hello world" isn't h*e*l*l*o*w*o*r*l*d)
+        if any(word.lower() not in _MATH_WORDS for word in re.findall(r"[A-Za-z]{3,}", expression)):
+            return None
+    try:
+        preview = MathEngine().preview(expression=expression)
+    except ToolInputError:
+        preview = None  # still the engine's job: its error points at the problem
+    operation = operation or (preview and preview.suggested) or "simplify"
+    values = {"expression": expression, "operation": operation, **bounds}
+    return router.Route("math-engine", values, f"Maths · {OPERATIONS[operation]}")

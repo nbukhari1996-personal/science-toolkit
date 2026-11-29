@@ -4,5 +4,6 @@ from tools import views
 
 urlpatterns = [
     path("", views.index, name="index"),
+    path("ask/", views.ask, name="ask"),
     path("tools/<slug:slug>/", views.tool_detail, name="tool_detail"),
 ]
