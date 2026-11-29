@@ -49,24 +49,61 @@ def test_display_uses_short_units_and_six_sig_figs():
     assert convert("1", "foot", "mm").answer_display == "304.8 mm"
 
 
-def test_multiplicative_conversion_shows_factor():
+@pytest.mark.parametrize(
+    "from_unit, to_unit, formula",
+    [
+        ("pascal", "kilopascal", r"\text{kilopascal} = \text{pascal} \times 0.001"),
+        ("inch", "centimeter", r"\text{centimeter} = \text{inch} \times 2.54"),
+        ("meter**2", "centimeter**2",
+         r"\text{centimeter}^{2} = \text{meter}^{2} \times 10000"),
+        ("kilometer/hour", "meter/second",
+         r"\text{meter/second} = \text{kilometer/hour} \times 0.2777777778"),
+        ("nanometer", "kilometer", r"\text{kilometer} = \text{nanometer} \times 10^{-12}"),
+        ("light_year", "meter",
+         r"\text{meter} = \text{light year} \times 9.460730473 \times 10^{15}"),
+        ("meter", "meter", r"\text{meter} = \text{meter}"),
+        # offset scales: a negative offset is subtraction, and "× 1" is left out
+        ("kelvin", "degree_Celsius", r"\text{degree Celsius} = \text{kelvin} - 273.15"),
+        ("degree_Celsius", "kelvin", r"\text{kelvin} = \text{degree Celsius} + 273.15"),
+        ("degree_Celsius", "degree_Fahrenheit",
+         r"\text{degree Fahrenheit} = \text{degree Celsius} \times 1.8 + 32"),
+        ("degree_Fahrenheit", "degree_Celsius",
+         r"\text{degree Celsius} = \text{degree Fahrenheit} \times 0.5555555556 - 17.77777778"),
+    ],
+)
+def test_formula_uses_unit_names_and_numbers(from_unit, to_unit, formula):
+    assert convert("1", from_unit, to_unit).formula == formula
+
+
+def test_no_abstract_variable_list():
+    assert convert("12", "inch", "cm").variables == []
+
+
+def test_multiplicative_steps():
     result = convert("12", "inch", "cm")
-    assert result.formula == r"y = k \cdot x"
-    assert any("1 inch = 2.54 centimeter" in step for step in result.steps)
+    assert result.steps == [
+        "Given: 12 inch",
+        "Conversion factor: 1 inch = 2.54 centimeter",
+        r"Multiply: \(12 \times 2.54 = 30.48\) centimeter",
+    ]
+
+
+def test_offset_steps_subtract_negative_offsets():
+    result = convert("300", "kelvin", "degC")
+    assert result.steps[-1] == r"Substitute: \(300 - 273.15 = 26.85\) degree Celsius"
+    assert not any("+ -" in step for step in result.steps)
+
+
+def test_offset_explanation_matches_degree_sizes():
+    assert "same size of degree" in convert("300", "kelvin", "degC").explanation
+    assert "different degree sizes" in convert("100", "degC", "degF").explanation
 
 
 def test_labels_and_steps_use_full_unit_names():
     result = convert("100", "degC", "degF")
-    assert ("x", "value (degree Celsius)") in result.variables
     assert result.steps[0] == "Given: 100 degree Celsius"
-    assert result.steps[-1].endswith("= 212 degree Fahrenheit")
+    assert result.steps[-1] == r"Substitute: \(100 \times 1.8 + 32 = 212\) degree Fahrenheit"
     assert result.answer_display == "212 °F"  # the answer itself stays in symbols
-
-
-def test_temperature_conversion_shows_offset_formula():
-    result = convert("100", "degC", "degF")
-    assert result.formula == r"y = a \cdot x + b"
-    assert any("1.8" in step and "32" in step for step in result.steps)
 
 
 @pytest.mark.parametrize(

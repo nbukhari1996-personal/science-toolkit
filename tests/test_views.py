@@ -26,7 +26,7 @@ def test_htmx_post_returns_result_partial(client):
     html = response.content.decode()
     assert response.status_code == 200
     assert "30.48 cm" in html
-    assert r"y = k \cdot x" in html
+    assert r"\text{centimeter} = \text{inch} \times 2.54" in html
     assert "<html" not in html  # partial only
 
 

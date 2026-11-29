@@ -1,0 +1,75 @@
+"""LaTeX in results must render with KaTeX, including results HTMX swaps into the page.
+
+These run the real page in Chrome; they're skipped if Playwright or Chrome isn't installed.
+"""
+
+import os
+
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+# Playwright's sync API runs an event loop in this thread; Django's live server and test
+# database teardown are synchronous and safe here.
+os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except Exception as e:  # Chrome not installed
+            pytest.skip(f"Chrome not available: {e}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser):
+    page = browser.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    yield page
+    page.close()
+
+
+def assert_math_rendered(page, selector):
+    page.wait_for_selector(f"{selector} .katex")
+    text = page.inner_text(selector)
+    for delimiter in (r"\(", r"\)", r"\[", r"\]", "$$"):
+        assert delimiter not in text, f"raw {delimiter!r} left in {selector}"
+
+
+def compute(page):
+    page.click("button[type=submit]")
+    page.wait_for_selector("#result .answer, #result .alert-danger")
+
+
+def test_swapped_converter_result_renders_math(live_server, page):
+    page.goto(f"{live_server.url}/tools/unit-converter/")
+    page.select_option("#id_category", "temperature")  # swaps the fields first
+    page.wait_for_selector("#id_from_unit option[value=kelvin]", state="attached")
+    compute(page)
+    assert_math_rendered(page, "#result")
+    assert "273.15" in page.inner_text("#result")
+    assert page.errors == []
+
+
+def test_every_later_swap_renders_math(live_server, page):
+    page.goto(f"{live_server.url}/tools/math-engine/")
+    for expression in ("x^3", "sin(x)*x^2"):
+        page.fill("#id_expression", expression)
+        compute(page)
+        assert_math_rendered(page, "#result")
+    assert page.errors == []
+
+
+def test_full_page_result_without_htmx_renders_math(live_server, page):
+    # No-JS-style form post: the server returns the whole page with the result in it.
+    page.goto(f"{live_server.url}/tools/unit-converter/")
+    page.eval_on_selector("form", "form => form.removeAttribute('hx-post')")
+    page.evaluate("htmx.process(document.body)")
+    page.click("button[type=submit]")
+    page.wait_for_load_state()
+    assert_math_rendered(page, "#result")

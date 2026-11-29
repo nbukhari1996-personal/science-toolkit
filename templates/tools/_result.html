@@ -13,9 +13,11 @@
 
       <h2 class="h6 text-secondary">Formula</h2>
       <div class="mb-2">\[{{ result.formula }}\]</div>
-      <ul class="small">
-        {% for symbol, meaning in result.variables %}<li>\({{ symbol }}\): {{ meaning }}</li>{% endfor %}
-      </ul>
+      {% if result.variables %}
+        <ul class="small">
+          {% for symbol, meaning in result.variables %}<li>\({{ symbol }}\): {{ meaning }}</li>{% endfor %}
+        </ul>
+      {% endif %}
 
       <h2 class="h6 text-secondary">Steps</h2>
       <ol class="small">

@@ -1,4 +1,5 @@
 import math
+import re
 
 import pint
 
@@ -72,6 +73,40 @@ LABEL_OVERRIDES = {
     "psi": "pound-force per square inch (psi)",
     "degree": "degree (°)",
 }
+
+
+SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁻"
+
+
+def unit_latex(unit):
+    """Full unit name as LaTeX text with real exponents, e.g. \\text{meter}^{2}."""
+    parts = re.split(f"([{SUPERSCRIPTS}]+)", format_unit(unit))
+    digits = str.maketrans(SUPERSCRIPTS, "0123456789-")
+    return "".join(
+        f"^{{{part.translate(digits)}}}" if i % 2 else rf"\text{{{part}}}"
+        for i, part in enumerate(parts)
+        if part
+    )
+
+
+def number_latex(x, sig_figs=10):
+    """e.g. 0.001, 1.8, 10^{-12}, 2.5 \\times 10^{8}."""
+    text = f"{x:.{sig_figs}g}"
+    if "e" not in text:
+        return text
+    mantissa, exponent = text.split("e")
+    power = f"10^{{{int(exponent)}}}"
+    return power if mantissa == "1" else rf"{mantissa} \times {power}"
+
+
+def linear_latex(x_latex, a, b):
+    """x·a + b, written as plainly as possible: no "× 1", and "- 273.15" rather than "+ -273.15"."""
+    text = x_latex if f"{a:.10g}" == "1" else rf"{x_latex} \times {number_latex(a)}"
+    if b > 0:
+        text += f" + {number_latex(b)}"
+    elif b < 0:
+        text += f" - {number_latex(-b)}"
+    return text
 
 
 def unit_label(unit):
@@ -165,43 +200,37 @@ class UnitConverter(Tool):
         b = ureg.Quantity(0, src).to(dst).magnitude
         a = ureg.Quantity(1, src).to(dst).magnitude - b
         given, src_name, dst_name = format_quantity_long(quantity), format_unit(src), format_unit(dst)
+        result_text = f"{number_latex(answer.magnitude, 6)}"
 
+        formula = rf"{unit_latex(dst)} = {linear_latex(unit_latex(src), a, b)}"
         if b == 0:
-            formula = r"y = k \cdot x"
-            variables = [
-                ("x", f"value ({src_name})"),
-                ("y", f"value ({dst_name})"),
-                ("k", f"conversion factor ({dst_name} per {src_name})"),
-            ]
             steps = [
                 f"Conversion factor: 1 {src_name} = {a:.10g} {dst_name}",
-                f"Multiply: {x:.10g} × {a:.10g} = {format_quantity_long(answer)}",
+                rf"Multiply: \({linear_latex(number_latex(x), a, b)} = {result_text}\) {dst_name}",
             ]
             explanation = (
                 f"{src_name} and {dst_name} measure the same kind of quantity, so one is just a "
                 f"fixed multiple of the other. Multiply by the number of {dst_name} units in one {src_name}."
             )
         else:
-            formula = r"y = a \cdot x + b"
-            variables = [
-                ("x", f"value ({src_name})"),
-                ("y", f"value ({dst_name})"),
-                ("a", f"scale factor ({dst_name} per {src_name})"),
-                ("b", f"offset ({dst_name}): the value of y when x = 0"),
-            ]
             steps = [
-                f"Relationship: y = {a:.10g} · x + {b:.10g}",
-                f"Substitute: {a:.10g} × {x:.10g} + {b:.10g} = {format_quantity_long(answer)}",
+                rf"Substitute: \({linear_latex(number_latex(x), a, b)} = {result_text}\) {dst_name}",
             ]
-            explanation = (
-                f"{src_name} and {dst_name} have different zero points, so converting needs "
-                "a scale factor (the degree sizes differ) and an offset (the zeros differ)."
-            )
+            if f"{a:.10g}" == "1":
+                explanation = (
+                    f"{src_name} and {dst_name} have the same size of degree but different zero "
+                    "points, so converting just shifts the value by the offset."
+                )
+            else:
+                explanation = (
+                    f"{src_name} and {dst_name} have different zero points and different degree "
+                    "sizes, so converting needs a scale factor and an offset."
+                )
 
         return Result(
             answer=answer,
             formula=formula,
-            variables=variables,
+            variables=[],
             steps=[f"Given: {given}"] + steps,
             explanation=explanation,
         )
