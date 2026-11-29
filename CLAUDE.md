@@ -63,7 +63,7 @@ Scientific toolkit web app: calculators, visualizations, constants, and explanat
 Stack: Python, Django + HTMX, SymPy, NumPy/SciPy, Pint, Plotly.
 
 ## Commands
-- Run: `python manage.py runserver`
+- Run: `DJANGO_DEBUG=1 python manage.py runserver` (production mode needs the variables in `.env.example`)
 - Tests: `pytest`
 
 ## Structure

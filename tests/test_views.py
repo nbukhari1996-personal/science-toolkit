@@ -186,3 +186,8 @@ def test_no_template_comment_leaks_into_pages(client):
         html = client.get(url).content.decode()
         # a leaked {# ... #} ends in "#}"; "{#" alone appears in MathLive templates like {#?}
         assert "#}" not in html and "comment %}" not in html, url
+
+
+def test_healthz(client):
+    response = client.get("/healthz")
+    assert response.status_code == 200 and response.content == b"ok"
