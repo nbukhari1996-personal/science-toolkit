@@ -1,0 +1,9 @@
+<div id="tool-fields" class="row g-3">
+  {% for field in form %}
+    <div class="col-md">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+    </div>
+  {% endfor %}
+</div>

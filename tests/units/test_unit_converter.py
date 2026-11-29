@@ -6,11 +6,13 @@ from decimal import Decimal
 import pytest
 
 from tools.base import ToolInputError, ureg
-from tools.units.unit_converter import UnitConverter
+from tools.units.unit_converter import ADVANCED, CATEGORIES, UnitConverter, unit_label, unit_options
 
 
-def convert(value, from_unit, to_unit):
-    return UnitConverter().compute(value=Decimal(value), from_unit=from_unit, to_unit=to_unit)
+def convert(value, from_unit, to_unit, category=ADVANCED):
+    return UnitConverter().compute(
+        value=Decimal(value), category=category, from_unit=from_unit, to_unit=to_unit
+    )
 
 
 @pytest.mark.parametrize(
@@ -86,3 +88,88 @@ def test_temperature_conversion_shows_offset_formula():
 def test_rejects_invalid_input(value, from_unit, to_unit, message):
     with pytest.raises(ToolInputError, match=message):
         convert(value, from_unit, to_unit)
+
+
+# --- curated dropdown lists ---
+
+EXPECTED_DIMENSIONS = {
+    "length": "[length]",
+    "mass": "[mass]",
+    "time": "[time]",
+    "temperature": "[temperature]",
+    "temperature_difference": "[temperature]",
+    "energy": "[mass] * [length] ** 2 / [time] ** 2",
+    "pressure": "[mass] / [length] / [time] ** 2",
+    "speed": "[length] / [time]",
+    "area": "[length] ** 2",
+    "volume": "[length] ** 3",
+    "force": "[mass] * [length] / [time] ** 2",
+    "power": "[mass] * [length] ** 2 / [time] ** 3",
+    "angle": "dimensionless",
+    "frequency": "1 / [time]",
+    "amount": "[substance]",
+    "density": "[mass] / [length] ** 3",
+}
+
+
+def test_every_category_has_an_expected_dimension():
+    assert set(CATEGORIES) == set(EXPECTED_DIMENSIONS)
+
+
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_category_units_parse_and_match_dimension(category):
+    _label, units = CATEGORIES[category]
+    assert len(units) == len(set(units)) >= 2
+    for unit in units:
+        assert ureg.parse_units(unit).dimensionality == ureg.get_dimensionality(
+            EXPECTED_DIMENSIONS[category]
+        ), unit
+
+
+@pytest.mark.parametrize(
+    "unit, label",
+    [
+        ("kilometer", "kilometer (km)"),
+        ("degree_Celsius", "degree Celsius (°C)"),
+        ("delta_degree_Fahrenheit", "delta degree Fahrenheit (Δ°F)"),
+        ("meter**2", "meter² (m²)"),
+        ("kilometer/hour", "kilometer/hour (km/h)"),
+        ("stone", "stone"),  # no symbol: no brackets
+        ("metric_horsepower", "metric horsepower"),  # Pint's "symbol" is just the name
+        ("gallon", "US gallon (gal)"),
+        ("year", "Julian year (a)"),
+    ],
+)
+def test_unit_labels(unit, label):
+    assert unit_label(unit) == label
+
+
+def test_unit_options_follow_category():
+    mass = dict(unit_options({"category": "mass"}))
+    assert mass["kilogram"] == "kilogram (kg)"
+    assert "inch" not in mass
+    assert unit_options({"category": ADVANCED}) is None
+    assert unit_options({"category": "nonsense"}) == []
+
+
+@pytest.mark.parametrize(
+    "value, category, from_unit, to_unit, expected",
+    [
+        ("1", "length", "nautical_mile", "meter", 1852),  # exact
+        ("1", "length", "light_year", "meter", 9460730472580800),  # exact (Julian year, IAU)
+        ("1", "speed", "knot", "kilometer/hour", 1.852),  # exact
+        ("1", "area", "acre", "meter**2", 4046.8564224),  # exact (international acre)
+        ("1", "volume", "gallon", "liter", 3.785411784),  # exact (US gallon)
+        ("1", "energy", "kilowatt_hour", "megajoule", 3.6),  # exact
+        ("760", "pressure", "torr", "atmosphere", 1),  # exact
+        ("1", "pressure", "psi", "pascal", 6894.757293168),  # NIST SP 811
+        ("1", "power", "horsepower", "watt", 745.69987158227022),  # NIST SP 811, 550 ft·lbf/s
+        ("1", "force", "kilogram_force", "newton", 9.80665),  # exact
+        ("180", "angle", "degree", "radian", 3.141592653589793),
+        ("1", "time", "year", "day", 365.25),  # Julian year
+        ("1", "density", "gram/centimeter**3", "kilogram/meter**3", 1000),
+    ],
+)
+def test_curated_reference_values(value, category, from_unit, to_unit, expected):
+    result = convert(value, from_unit, to_unit, category)
+    assert result.answer.magnitude == pytest.approx(expected, rel=1e-12)

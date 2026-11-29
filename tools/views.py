@@ -18,6 +18,10 @@ def tool_detail(request, slug):
 
     context = {"tool": tool}
     if request.method != "POST":
+        if request.headers.get("HX-Request"):
+            # An input with updates_form changed: re-render the fields from current values.
+            context["form"] = build_form(tool, initial=request.GET.dict())
+            return render(request, "tools/_fields_refresh.html", context)
         context["form"] = build_form(tool)
         return render(request, "tools/tool_detail.html", context)
 

@@ -8,15 +8,7 @@
   <div class="card-body">
     <form method="post" hx-post="{% url 'tool_detail' tool.slug %}" hx-target="#result">
       {% csrf_token %}
-      <div class="row g-3">
-        {% for field in form %}
-          <div class="col-md">
-            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
-          </div>
-        {% endfor %}
-      </div>
+      {% include "tools/_fields.html" %}
       <button class="btn btn-primary mt-3" type="submit">Compute</button>
     </form>
   </div>

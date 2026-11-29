@@ -19,7 +19,10 @@ def test_unknown_tool_is_404(client):
 
 
 def test_htmx_post_returns_result_partial(client):
-    response = client.post(URL, {"value": "12", "from_unit": "inch", "to_unit": "cm"}, headers=HTMX)
+    response = client.post(
+        URL, {"value": "12", "category": "length", "from_unit": "inch", "to_unit": "centimeter"},
+        headers=HTMX,
+    )
     html = response.content.decode()
     assert response.status_code == 200
     assert "30.48 cm" in html
@@ -28,23 +31,66 @@ def test_htmx_post_returns_result_partial(client):
 
 
 def test_plain_post_renders_full_page(client):
-    response = client.post(URL, {"value": "12", "from_unit": "inch", "to_unit": "cm"})
+    response = client.post(URL, {"value": "12", "category": "length", "from_unit": "inch", "to_unit": "centimeter"})
     html = response.content.decode()
     assert "<html" in html and "30.48 cm" in html
 
 
 def test_incompatible_units_show_error(client):
-    response = client.post(URL, {"value": "1", "from_unit": "m", "to_unit": "s"}, headers=HTMX)
+    response = client.post(
+        URL, {"value": "1", "category": "advanced", "from_unit": "m", "to_unit": "s"},
+        headers=HTMX,
+    )
     html = response.content.decode()
     assert "Can&#x27;t convert" in html
     assert "nan" not in html.lower()
 
 
 def test_non_numeric_value_shows_error(client):
-    response = client.post(URL, {"value": "abc", "from_unit": "m", "to_unit": "cm"}, headers=HTMX)
+    response = client.post(
+        URL, {"value": "abc", "category": "length", "from_unit": "meter", "to_unit": "centimeter"},
+        headers=HTMX,
+    )
     assert b"Value: Enter a number." in response.content
 
 
 def test_nan_value_is_rejected(client):
-    response = client.post(URL, {"value": "NaN", "from_unit": "m", "to_unit": "cm"}, headers=HTMX)
+    response = client.post(
+        URL, {"value": "NaN", "category": "length", "from_unit": "meter", "to_unit": "centimeter"},
+        headers=HTMX,
+    )
     assert b"Value: Enter a number." in response.content
+
+
+def test_tool_page_renders_unit_dropdowns(client):
+    html = client.get(URL).content.decode()
+    assert '<select name="from_unit"' in html
+    assert '<option value="meter" selected>meter (m)</option>' in html
+
+
+def test_category_change_returns_only_fields_for_new_category(client):
+    params = {"value": "3", "category": "mass", "from_unit": "inch", "to_unit": "centimeter"}
+    html = client.get(URL, params, headers=HTMX).content.decode()
+    assert html.lstrip().startswith('<div id="tool-fields"')
+    assert "kilogram (kg)" in html
+    assert "inch (in)" not in html
+    assert 'value="3"' in html
+    assert '<div id="result" hx-swap-oob="true"></div>' in html  # clears the stale result
+
+
+def test_advanced_category_returns_text_inputs(client):
+    params = {"category": "advanced", "from_unit": "inch", "to_unit": "centimeter"}
+    html = client.get(URL, params, headers=HTMX).content.decode()
+    assert 'type="text" name="from_unit" value="inch"' in html
+
+
+def test_advanced_post_converts_any_pint_unit(client):
+    data = {"value": "-10", "category": "advanced", "from_unit": "delta_degC", "to_unit": "delta_degF"}
+    response = client.post(URL, data, headers=HTMX)
+    assert "-18 Δ°F" in response.content.decode()
+
+
+def test_unit_outside_category_shows_error(client):
+    data = {"value": "1", "category": "mass", "from_unit": "inch", "to_unit": "kilogram"}
+    html = client.post(URL, data, headers=HTMX).content.decode()
+    assert "alert-danger" in html and "From:" in html

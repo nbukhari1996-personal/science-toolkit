@@ -1,5 +1,6 @@
 """Shared interface every tool follows: inputs -> compute() -> Result."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,9 +22,15 @@ class ToolInputError(ValueError):
 class Input:
     name: str
     label: str
-    kind: str  # "number" (parsed to Decimal) or "unit" (unit expression string)
-    default: str = ""
+    kind: str  # "number" (parsed to Decimal), "text", or "choice"
+    # A value, or a function of the earlier inputs' values (e.g. a unit for the chosen category).
+    default: str | Callable[[dict[str, str]], str] = ""
     help: str = ""
+    # For "choice": given the current input values, return [(value, label), ...],
+    # or None to show a free-text box instead.
+    options: Callable[[dict[str, str]], list[tuple[str, str]] | None] | None = None
+    # Changing this input re-renders the form (for options that depend on it).
+    updates_form: bool = False
 
 
 @dataclass
