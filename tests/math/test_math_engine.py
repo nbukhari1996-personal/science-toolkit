@@ -82,9 +82,9 @@ def test_differentiate(expression, expected):
 
 
 def test_differentiate_steps_name_the_rules():
-    steps = " ".join(run("sin(x)*x^2", "differentiate").steps)
+    steps = " ".join(map(str, run("sin(x)*x^2", "differentiate").steps))
     assert "Product rule" in steps and "Power rule" in steps
-    steps = " ".join(run("e^(2x)", "differentiate").steps)
+    steps = " ".join(map(str, run("e^(2x)", "differentiate").steps))
     assert "Chain rule" in steps
 
 
@@ -129,15 +129,15 @@ def test_definite_integral_without_closed_form_is_numeric():
 
 
 def test_definite_integral_shows_fundamental_theorem_step():
-    steps = " ".join(run("sin(x)", "integrate", lower="0", upper="pi").steps)
-    assert "F(b) - F(a)" in steps
+    steps = " ".join(map(str, run("sin(x)", "integrate", lower="0", upper="pi").steps))
+    assert "Evaluate F(b) − F(a)" in steps
 
 
 def test_integral_across_a_singularity_is_not_computed_as_F_b_minus_F_a():
     # F(1) - F(-1) for F = -1/x would wrongly give -2; the integral diverges.
     result = run("1/x^2", "integrate", lower="-1", upper="1")
     assert result.answer == oo
-    assert "F(b) - F(a)" not in " ".join(result.steps)
+    assert "Evaluate F(b) − F(a)" not in " ".join(map(str, result.steps))
 
 
 def test_integral_needs_both_bounds():

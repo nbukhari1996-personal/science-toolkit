@@ -179,3 +179,10 @@ def test_views_compute_in_the_worker(client, monkeypatch):
     data = {"expression": "x", "operation": "simplify"}
     html = client.post(MATH_URL, data, headers=HTMX).content.decode()
     assert "alert-danger" in html and "longer than 5 s" in html
+
+
+def test_no_template_comment_leaks_into_pages(client):
+    for url in (URL, MATH_URL, "/"):
+        html = client.get(url).content.decode()
+        # a leaked {# ... #} ends in "#}"; "{#" alone appears in MathLive templates like {#?}
+        assert "#}" not in html and "comment %}" not in html, url

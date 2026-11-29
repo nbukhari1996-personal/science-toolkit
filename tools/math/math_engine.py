@@ -1,6 +1,5 @@
 """Math engine: solve, simplify, expand, factor, differentiate, integrate and take limits."""
 
-import functools
 import math
 import re
 import string
@@ -17,8 +16,9 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
-from tools.base import Input, Preview, Result, Tool, ToolInputError
-from tools.math.latex import GREEK_NAMES, displayable, interpret
+from tools.base import Input, Preview, Result, Step, Tool, ToolInputError
+from tools.math import steps as step_engine
+from tools.math.latex import GREEK_NAMES, MAX_LATEX, _latex, display, displayable, interpret
 from tools.registry import register
 
 MAX_LENGTH = 1_000
@@ -27,7 +27,6 @@ MAX_DIGITS = 10_000  # digits of an exact number built from powers, e.g. (10^100
 # and are too large to read or render anyway.
 MAX_EXPONENT = 1_000  # larger exact powers (e.g. 9^9^9) would take forever to compute
 MAX_TERMS = 2_000  # terms an expansion may produce (checked before expanding)
-MAX_LATEX = 20_000  # characters of LaTeX per displayed result; longer results are shortened
 MAX_EXACT_DEGREE = 20  # polynomials of higher degree are solved numerically (nroots)
 MAX_FACTOR_DIGITS = 20  # larger integers can take far too long to factor
 NUMERIC_RANGE = (-10, 10)  # where the numeric fallback looks for roots
@@ -155,30 +154,13 @@ def parse_number(text, name):
 
 # --- formatting ---
 
-@functools.lru_cache(maxsize=64)
-def _latex(expr):
-    """sp.latex, cached: a large result is shown in several places (answer, steps, formula)."""
-    return sp.latex(expr)
-
-
-def display(expr, limit=MAX_LATEX):
-    """LaTeX for expr, shortened past `limit` characters: a long sum shows its first terms
-    and its last one; anything else becomes a note."""
-    text = _latex(expr)
-    if len(text) <= limit:
-        return text
-    if isinstance(expr, sp.Add):
-        terms = expr.as_ordered_terms()
-        last = sp.latex(terms[-1])
-        last = f" - {last[1:]}" if last.startswith("-") else f" + {last}"
-        for count in (4, 3, 2, 1):
-            short = sp.latex(sp.Add(*terms[:count], evaluate=False)) + r" + \cdots" + last
-            if len(short) <= limit:
-                return short
-    return rf"\text{{(too long to display: {len(text):,} characters)}}"
-
-
 L = display  # every result shown on the page goes through the size cap
+
+
+def _paren_latex(e):
+    """LaTeX of e, bracketed if it's a sum or negative (to follow a minus sign)."""
+    text = L(e)
+    return rf"\left({text}\right)" if isinstance(e, sp.Add) or text.startswith("-") else text
 
 
 def size_note(expr):
@@ -246,64 +228,6 @@ def approximate(value):
     return f"{float(number):.6g}"
 
 
-# --- differentiation rules ---
-
-def derivative_rules(expr, var):
-    """Names and formulas of the rules sp.diff uses on expr, in the order first met."""
-    v = L(var)
-    d = rf"\frac{{d}}{{d{v}}}"
-    rules = {}
-    add = rules.setdefault
-    chain = rf"{d} f(g({v})) = f'(g({v}))\,g'({v})"
-
-    def walk(e):
-        if not e.has(var) or e == var:
-            return
-        if e.is_Add:
-            add("Sum rule", r"(u + v)' = u' + v'")
-            if any(not term.has(var) for term in e.args):
-                add("Constant rule", rf"{d}\,c = 0")
-            for term in e.args:
-                walk(term)
-        elif e.is_Mul:
-            dependent = [factor for factor in e.args if factor.has(var)]
-            if len(dependent) > 1:
-                add("Product rule", r"(u\,v)' = u'\,v + u\,v'")
-            else:
-                add("Constant multiple rule", r"(c\,u)' = c\,u'")
-            for factor in dependent:
-                walk(factor)
-        elif e.is_Pow:
-            base, exponent = e.args
-            if not exponent.has(var):
-                add("Power rule", rf"{d}\,{v}^n = n\,{v}^{{n-1}}")
-                inner = base
-            elif not base.has(var):
-                add("Exponential rule", rf"{d}\,a^{{{v}}} = a^{{{v}}} \ln a")
-                inner = exponent
-            else:
-                add("Logarithmic differentiation",
-                    r"(u^w)' = u^w \left(w' \ln u + \frac{w\,u'}{u}\right)")
-                walk(base)
-                walk(exponent)
-                return
-            if inner != var:
-                add("Chain rule", chain)
-            walk(inner)
-        elif isinstance(e, sp.Function) and len(e.args) == 1:
-            func = type(e)
-            name = {"exp": "Exponential rule", "log": "Logarithm rule"}.get(
-                func.__name__, f"Derivative of {func.__name__}"
-            )
-            add(name, rf"{d} {L(func(var))} = {L(sp.diff(func(var), var))}")
-            if e.args[0] != var:
-                add("Chain rule", chain)
-            walk(e.args[0])
-
-    walk(expr)
-    return list(rules.items())
-
-
 # --- plotting ---
 
 def _sample(expr, var, xs):
@@ -314,7 +238,8 @@ def _sample(expr, var, xs):
             if np.iscomplexobj(raw):
                 raw = np.where(np.abs(raw.imag) < 1e-12, raw.real, np.nan)
             ys = raw.astype(float)
-    except (TypeError, ValueError, NameError, ZeroDivisionError, AttributeError):
+    except (TypeError, ValueError, NameError, ZeroDivisionError, AttributeError,
+            NotImplementedError):  # e.g. an unevaluated Derivative can't be turned into numpy code
         return None
     finite = ys[np.isfinite(ys)]
     if finite.size == 0:
@@ -730,26 +655,42 @@ class MathEngine(Tool):
     def differentiate(self, f, var):
         v = L(var)
         derivative = sp.diff(f, var)
-        simpler = sp.simplify(derivative)
-        answer = simpler if sp.count_ops(simpler) < sp.count_ops(derivative) else derivative
-        steps = [rf"Differentiate \({L(f)}\) with respect to \({v}\)."]
-        steps += [rf"{name}: \({rule}\)" for name, rule in derivative_rules(f, var)]
-        steps.append(rf"Result: \({L(derivative)}\)")
-        if answer != derivative:
-            steps.append(rf"Simplified: \({L(answer)}\)")
+        try:
+            raw, steps = step_engine.derivative_steps(f, var)
+            if not step_engine.matches("Derivative", f, raw, derivative):
+                raise step_engine.NoSteps("steps don't match SymPy")
+        except step_engine.NoSteps:
+            raw, steps = derivative, [rf"Differentiate \({L(f)}\) with respect to \({v}\).",
+                                      "Steps not available for this derivative.",
+                                      rf"Result: \({L(derivative)}\)"]
+        simpler = sp.simplify(raw)
+        answer = simpler if sp.count_ops(simpler) < sp.count_ops(raw) else raw
+        if isinstance(steps[0], Step):
+            steps.append(Step("Simplify", L(raw), L(answer),
+                              "Tidy up the result." if answer != raw else "Nothing more to simplify."))
         if note := size_note(answer):
             steps.append(note)
         return Result(
             answer=answer,
             answer_latex=L(answer),
             formula=rf"\frac{{d}}{{d{v}}}\left[{L(f)}\right]",
-            variables=[(v, "the variable"), ("u, v", "parts of the expression")],
+            variables=[(v, "the variable")],
             steps=steps,
             explanation=f"The derivative is the rate of change of the expression as {var} "
-                        "changes: the slope of its graph at each point. It's found by "
-                        "applying the rules listed in the steps to each part of the expression.",
+                        "changes: the slope of its graph at each point. Each step applies one "
+                        "rule to one part of the expression.",
             plot=build_plot(f, var, lines=[(f"f′({v})", answer)]),
         )
+
+    def _antiderivative_steps(self, f, var, antiderivative):
+        """(F, steps) from the worked method, or (None, None) if there are none."""
+        try:
+            worked, steps = step_engine.integral_steps(f, var)
+        except step_engine.NoSteps:
+            return None, None
+        if not step_engine.matches("Integral", f, worked, antiderivative, var):
+            return None, None
+        return worked, steps
 
     def integrate(self, f, var, lower, upper):
         if bool(lower.strip()) != bool(upper.strip()):
@@ -769,26 +710,40 @@ class MathEngine(Tool):
         if value.has(sp.nan, sp.zoo):
             raise ToolInputError("The integral is undefined over this interval.")
 
-        steps = [rf"Integrate \({L(f)}\) from \({v} = {L(a)}\) to \({v} = {L(b)}\)."]
-        if has_closed_form:
-            steps.append(rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)")
-            if a.is_finite and b.is_finite:
-                ftc = antiderivative.subs(var, b) - antiderivative.subs(var, a)
-                if value.is_finite and sp.simplify(ftc - value) == 0:
-                    steps.append(rf"\(F(b) - F(a) = {L(antiderivative.subs(var, b))} - "
-                                 rf"\left({L(antiderivative.subs(var, a))}\right) = {L(value)}\)")
-                else:
-                    steps.append("The integrand isn't continuous on the interval, so the "
-                                 "fundamental theorem doesn't apply directly; SymPy evaluates "
-                                 "it as an improper integral.")
+        worked, steps = (self._antiderivative_steps(f, var, antiderivative) if has_closed_form
+                         else (None, None))
+        if steps is None:
+            steps = [rf"Integrate \({L(f)}\) from \({v} = {L(a)}\) to \({v} = {L(b)}\).",
+                     "Steps not available for this integral."]
+            if has_closed_form:
+                steps.append(rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)")
+        F = worked if worked is not None else antiderivative
+        if has_closed_form and not value.has(sp.Integral):
+            bounds = rf"\left[{L(F)}\right]_{{{L(a)}}}^{{{L(b)}}}"
+            at = lambda bound: sp.limit(F, var, bound) if bound.is_infinite else F.subs(var, bound)  # noqa: E731
+            F_b, F_a = at(b), at(a)
+            continuous = value.is_finite and sp.simplify(F_b - F_a - value) == 0
+            if continuous and a.is_finite and b.is_finite:
+                steps.append(Step("Evaluate F(b) − F(a)", bounds,
+                                  rf"{_paren_latex(F_b)} - {_paren_latex(F_a)} = {L(value)}",
+                                  "By the fundamental theorem of calculus, the definite integral "
+                                  "is the antiderivative at the upper bound minus its value at "
+                                  "the lower bound."))
+            elif continuous:
+                steps.append(Step("Evaluate the limits", bounds,
+                                  rf"{_paren_latex(F_b)} - {_paren_latex(F_a)} = {L(value)}",
+                                  "An infinite bound makes this an improper integral: F at ±∞ "
+                                  "is the limit of F there."))
             else:
-                steps.append("An infinite bound makes this an improper integral: F at ±∞ "
-                             "is taken as a limit.")
+                steps.append("The integrand isn't continuous on the interval, so the "
+                             "fundamental theorem doesn't apply directly; SymPy evaluates "
+                             "it as an improper integral.")
         if value.has(sp.Integral):
             steps.append("SymPy found no closed form, so the value is computed numerically.")
         elif value.is_infinite:
             steps.append("The integral diverges.")
-        steps.append(rf"Result: \({L(value)}\)")
+        if not isinstance(steps[-1], Step):
+            steps.append(rf"Result: \({L(value)}\)")
         if note := size_note(value):
             steps.append(note)
 
@@ -825,11 +780,17 @@ class MathEngine(Tool):
         if not has_closed_form:
             raise ToolInputError("No closed-form antiderivative found. For a numeric value, "
                                  "give bounds for a definite integral.")
-        steps = [rf"Find \(F({v})\) with \(F'({v}) = {L(f)}\).",
-                 rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)"]
-        if sp.simplify(sp.diff(antiderivative, var) - f) == 0:
-            steps.append(rf"Check: \(\frac{{d}}{{d{v}}}\left[{L(antiderivative)}\right] = "
-                         rf"{L(f)}\) ✓")
+        worked, steps = self._antiderivative_steps(f, var, antiderivative)
+        if steps is None:
+            steps = [rf"Find \(F({v})\) with \(F'({v}) = {L(f)}\).",
+                     "Steps not available for this integral.",
+                     rf"Antiderivative: \(F({v}) = {L(antiderivative)}\)"]
+        else:
+            antiderivative = worked  # the form the steps arrive at
+            steps.append(Step("Add the constant of integration", L(antiderivative),
+                              f"{L(antiderivative)} + C",
+                              "Adding any constant gives another antiderivative, because the "
+                              "derivative of a constant is 0.", relation=r"\;\to\;"))
         if note := size_note(antiderivative):
             steps.append(note)
         return Result(

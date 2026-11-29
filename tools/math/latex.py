@@ -8,8 +8,11 @@ in meaning, so the engine keeps one parser (math_engine.parse) with its safety c
 Errors carry `highlight`: the input LaTeX with the offending part boxed in red.
 """
 
+import functools
 import re
 from dataclasses import dataclass
+
+import sympy as sp
 
 from tools.base import ToolInputError
 
@@ -400,3 +403,31 @@ class _Converter:
         if not (len(name) == 1 and name.isalpha() or name in GREEK_NAMES):
             self.fail("Expected a variable such as x or n.", token or opener)
         return name
+
+
+# --- showing results ---
+
+MAX_LATEX = 20_000  # characters of LaTeX per displayed result; longer results are shortened
+
+
+@functools.lru_cache(maxsize=64)
+def _latex(expr):
+    """sp.latex, cached: a large result is shown in several places (answer, steps, formula)."""
+    return sp.latex(expr)
+
+
+def display(expr, limit=MAX_LATEX):
+    """LaTeX for expr, shortened past `limit` characters: a long sum shows its first terms
+    and its last one; anything else becomes a note."""
+    text = _latex(expr)
+    if len(text) <= limit:
+        return text
+    if isinstance(expr, sp.Add):
+        terms = expr.as_ordered_terms()
+        last = sp.latex(terms[-1])
+        last = f" - {last[1:]}" if last.startswith("-") else f" + {last}"
+        for count in (4, 3, 2, 1):
+            short = sp.latex(sp.Add(*terms[:count], evaluate=False)) + r" + \cdots" + last
+            if len(short) <= limit:
+                return short
+    return rf"\text{{(too long to display: {len(text):,} characters)}}"

@@ -88,3 +88,57 @@
     flex: 0 0 auto;
   }
 }
+
+/* Worked steps (templates/tools/_result.html) */
+.steps {
+  padding-left: 1.5rem;
+  margin-bottom: 1rem;
+}
+.steps > li {
+  margin-bottom: 0.75rem;
+}
+.steps > li::marker {
+  color: var(--bs-secondary-color);
+}
+.step-rule {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.step-math {
+  position: relative; /* contains KaTeX's hidden MathML inside the scroller */
+  overflow-x: auto; /* display math doesn't wrap: long steps scroll sideways on phones */
+  overflow-y: hidden;
+}
+.step-math .katex-display {
+  margin: 0.25rem 0;
+  text-align: left;
+}
+.step-math .katex-display > .katex {
+  text-align: left;
+}
+.step-why summary {
+  width: fit-content;
+  font-size: 0.8125rem;
+  color: var(--bs-link-color);
+  cursor: pointer;
+}
+.step-why > div {
+  margin-top: 0.25rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--bs-border-color);
+  font-size: 0.875rem;
+  color: var(--bs-secondary-color);
+}
+.step-note {
+  font-size: 0.875rem;
+}
+
+/* Touch screens keep :hover after a tap, which made the tapped operation look highlighted
+   next to the suggested one. Without real hover, outline buttons stay outlined. */
+@media (hover: none) {
+  .choice-buttons .btn-outline-primary {
+    --bs-btn-hover-bg: transparent;
+    --bs-btn-hover-color: var(--bs-primary);
+    --bs-btn-hover-border-color: var(--bs-primary);
+  }
+}

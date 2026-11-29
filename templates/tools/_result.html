@@ -21,27 +21,45 @@
       {% endif %}
 
       <h2 class="h6 text-secondary">Steps</h2>
-      <ol class="small">
-        {% for step in result.steps %}<li>{{ step }}</li>{% endfor %}
+      <ol class="steps">
+        {% for step in result.steps %}
+          {% if step.rule %}
+            <li>
+              <div class="step-rule">{{ step.rule }}</div>
+              <div class="step-math">\[{{ step.before }} {{ step.relation }} {{ step.after }}\]</div>
+              {% if step.why %}
+                <details class="step-why"><summary>Why?</summary><div>{{ step.why }}</div></details>
+              {% endif %}
+            </li>
+          {% else %}
+            <li class="step-note">{{ step }}</li>
+          {% endif %}
+        {% endfor %}
       </ol>
 
       {% if result.plot %}
         <h2 class="h6 text-secondary">Plot</h2>
-        <div id="plot" class="mb-3"></div>
+        {# no id: htmx would give a reused id the old plot's attributes while settling #}
+        <div class="result-plot mb-3"></div>
         {{ result.plot|json_script:"plot-data" }}
         <script>
           (() => {
             // Plotly is large, so it's loaded only once a result has a plot.
             const figure = JSON.parse(document.getElementById("plot-data").textContent);
-            const target = document.getElementById("plot");
+            const target = document.currentScript.closest(".card").querySelector(".result-plot");
             // Plotly may finish loading after a newer result has replaced this one.
             const draw = () => target.isConnected && Plotly.newPlot(target, figure.data, figure.layout,
                                                                      {responsive: true, displaylogo: false});
-            if (window.Plotly) return draw();
-            const script = document.createElement("script");
-            script.src = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js";
-            script.onload = draw;
-            document.head.appendChild(script);
+            // Load Plotly once, even if a newer result arrives while it's still downloading:
+            // two copies of Plotly break each other's layout.
+            window.plotlyLoaded ??= new Promise((resolve, reject) => {
+              const script = document.createElement("script");
+              script.src = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js";
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+            window.plotlyLoaded.then(draw);
           })();
         </script>
       {% endif %}

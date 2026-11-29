@@ -85,3 +85,35 @@ def test_phone_width_has_no_sideways_scroll(live_server, browser):
         page.wait_for_load_state("networkidle")
         assert page.evaluate("document.documentElement.scrollWidth") <= 390, path
     context.close()
+
+
+def test_quick_successive_results_load_plotly_once(live_server, page):
+    page.goto(f"{live_server.url}/tools/math-engine/")
+    page.wait_for_selector("math-field")
+    page.locator("[data-example]").nth(0).click()  # a result with a plot...
+    page.wait_for_selector("#result .answer")
+    page.locator("[data-example]").nth(1).click()  # ...replaced before Plotly has loaded
+    page.wait_for_function("document.querySelector('#result .result-plot.js-plotly-plot .main-svg')")
+    assert page.evaluate("document.querySelectorAll('script[src*=plotly]').length") == 1
+    tops = page.evaluate("[...document.querySelectorAll('#result .result-plot .main-svg')]"
+                         ".map(svg => Math.round(svg.getBoundingClientRect().top))")
+    assert len(set(tops)) == 1  # the plot's layers sit on top of each other, not stacked
+    assert page.errors == []
+
+
+def test_plot_layout_survives_a_second_result(live_server, page):
+    # htmx briefly gives a swapped-in element with a reused id the old element's attributes;
+    # a plot drawn in that moment lost Plotly's class afterwards and its layers came apart.
+    page.goto(f"{live_server.url}/tools/math-engine/")
+    page.wait_for_selector("math-field")
+    page.locator("[data-example]").nth(0).click()
+    page.wait_for_selector("#result .js-plotly-plot .main-svg")  # Plotly loaded and drawn
+    page.locator("[data-example]").nth(1).click()
+    page.wait_for_function("document.querySelector('#result .answer')?.textContent.includes('sin')")
+    page.wait_for_timeout(300)  # past htmx's settle delay
+    plot = "#result .result-plot"
+    assert "js-plotly-plot" in page.get_attribute(plot, "class")
+    tops = page.evaluate(f"[...document.querySelectorAll('{plot} .main-svg')]"
+                         ".map(svg => Math.round(svg.getBoundingClientRect().top))")
+    assert len(tops) > 1 and len(set(tops)) == 1
+    assert page.errors == []

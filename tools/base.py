@@ -48,6 +48,20 @@ class Input:
 
 
 @dataclass
+class Step:
+    """One worked step: a named rule turning `before` into `after` (both LaTeX)."""
+
+    rule: str
+    before: str
+    after: str
+    why: str = ""  # plain language; may contain inline LaTeX as \( ... \)
+    relation: str = "="  # LaTeX between before and after, e.g. r"\to" when they aren't equal
+
+    def __str__(self):
+        return f"{self.rule}: {self.before} {self.relation} {self.after}"
+
+
+@dataclass
 class Preview:
     """How a tool reads the current input, shown live while typing."""
 
@@ -61,7 +75,7 @@ class Result:
     answer: Any  # a pint.Quantity, or a SymPy object for exact math results
     formula: str  # LaTeX
     variables: list[tuple[str, str]]  # (LaTeX symbol, meaning with units)
-    steps: list[str]  # plain text; may contain inline LaTeX as \( ... \)
+    steps: list["str | Step"]  # Step objects, or plain-text notes (may contain \( ... \))
     explanation: str
     plot: dict[str, Any] | None = None  # Plotly figure dict
     answer_latex: str | None = None  # shown instead of answer_display when set
